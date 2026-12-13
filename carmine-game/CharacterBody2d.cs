@@ -36,6 +36,7 @@ public partial class CharacterBody2d : CharacterBody2D
 		if(Input.IsActionJustPressed("dash"))
 		{
 			Position += direction * 200f;
+
 		}
 
 		Velocity = velocity;
