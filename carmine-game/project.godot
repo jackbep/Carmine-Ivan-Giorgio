@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="Carmine game"
-run/main_scene="res://scenes/TestVitality.tscn"
+run/main_scene="uid://dumraf7d8qd35"
 config/features=PackedStringArray("4.8", "C#", "Forward Plus")
 config/icon="res://icon.svg"
 
