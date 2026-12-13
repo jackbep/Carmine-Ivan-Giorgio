@@ -1,7 +1,21 @@
 [gd_scene format=3 uid="uid://d3amslunuio1s"]
 
-[ext_resource type="Script" uid="uid://ba726rl7jlo3f" path="res://node_2d.gd" id="1_wtcfe"]
+[ext_resource type="Script" uid="uid://d2r2me7cfxinp" path="res://scenes/test_vitality.gd" id="1_epypp"]
+[ext_resource type="Script" uid="uid://eiqpaq10v0kd" path="res://resources/stat_sheet.gd" id="2_0hol4"]
+[ext_resource type="Script" uid="uid://rq6w577equ8w" path="res://components/vitality_component.gd" id="3_q6r6c"]
 
-[node name="Node2D" type="Node2D" unique_id=403774548]
-position = Vector2(566, 297)
-script = ExtResource("1_wtcfe")
+[node name="Node2D" type="Node2D" unique_id=2140404597]
+script = ExtResource("1_epypp")
+
+[node name="StatSheet" type="Node" parent="." unique_id=1218336414]
+script = ExtResource("2_0hol4")
+metadata/_custom_type_script = "uid://eiqpaq10v0kd"
+
+[node name="VitalityComponent" type="Node" parent="." unique_id=1903024885 node_paths=PackedStringArray("stat_sheet")]
+script = ExtResource("3_q6r6c")
+stat_sheet = NodePath("../StatSheet")
+metadata/_custom_type_script = "uid://rq6w577equ8w"
+
+[node name="ProgressBar" type="ProgressBar" parent="." unique_id=981289017]
+offset_right = 262.0
+offset_bottom = 27.0
