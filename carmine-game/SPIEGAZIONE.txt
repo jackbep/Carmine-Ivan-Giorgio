@@ -177,7 +177,7 @@ FASE 3B - Creare il Personaggio Side-Scroller (PlayerSide):
     (i-frames per schivare i colpi).
   * Mira a 360° con mouse o levetta destra del controller e sparo continuo.
   * Cambio automatico delle animazioni (idle, run, sprint, jump, fall, dash) +
-    effetto Squash & Stretch (si allunga nel salto e si schiaccia all'atterraggio).
+	effetto Squash & Stretch (si allunga nel salto e si schiaccia all'atterraggio).
 - Montare scenes/player/PlayerSide.tscn (CharacterBody2D su Layer 2, figli:
   CollisionShape2D, StatSheet, VitalityComponent, PlayerHurtbox su Layer 4,
   VisualRoot con AnimatedSprite2D + WeaponPivot + Muzzle per far partire i colpi).
