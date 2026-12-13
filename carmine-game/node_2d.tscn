@@ -1,8 +1,15 @@
 [gd_scene format=3 uid="uid://d3amslunuio1s"]
 
-[ext_resource type="Script" path="res://scenes/TestVitality.cs" id="1_epypp"]
-[ext_resource type="Script" path="res://components/StatSheet.cs" id="2_0hol4"]
-[ext_resource type="Script" path="res://components/VitalityComponent.cs" id="3_q6r6c"]
+[ext_resource type="Script" uid="uid://jkvjklpdc6im" path="res://scenes/TestVitality.cs" id="1_epypp"]
+[ext_resource type="Script" uid="uid://nj0dmael622g" path="res://components/StatSheet.cs" id="2_0hol4"]
+[ext_resource type="Script" uid="uid://cbky60bbtppfm" path="res://components/VitalityComponent.cs" id="3_q6r6c"]
+[ext_resource type="Script" uid="uid://de8onk8j3mdlw" path="res://CharacterBody2d.cs" id="4_0hol4"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_epypp"]
+size = Vector2(16, 58)
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_0hol4"]
+size = Vector2(434, 41)
 
 [node name="Node2D" type="Node2D" unique_id=2140404597]
 script = ExtResource("1_epypp")
@@ -17,3 +24,34 @@ StatSheet = NodePath("../StatSheet")
 [node name="ProgressBar" type="ProgressBar" parent="." unique_id=981289017]
 offset_right = 262.0
 offset_bottom = 27.0
+
+[node name="CharacterBody2D" type="CharacterBody2D" parent="." unique_id=1287529843]
+script = ExtResource("4_0hol4")
+
+[node name="Sprite2D" type="Sprite2D" parent="CharacterBody2D" unique_id=981635617]
+
+[node name="ColorRect" type="ColorRect" parent="CharacterBody2D" unique_id=1883721123]
+offset_left = 188.0
+offset_top = 158.0
+offset_right = 204.0
+offset_bottom = 216.0
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="CharacterBody2D" unique_id=2131160340]
+visible = false
+position = Vector2(196, 187)
+shape = SubResource("RectangleShape2D_epypp")
+
+[node name="StaticBody2D" type="StaticBody2D" parent="." unique_id=887633484]
+disable_mode = 1
+
+[node name="ColorRect" type="ColorRect" parent="StaticBody2D" unique_id=565626956]
+offset_left = -1.0
+offset_top = 299.0
+offset_right = 433.0
+offset_bottom = 339.0
+color = Color(0.60546875, 0.2503176, 0, 1)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="StaticBody2D" unique_id=350878446]
+visible = false
+position = Vector2(215, 319.5)
+shape = SubResource("RectangleShape2D_0hol4")
