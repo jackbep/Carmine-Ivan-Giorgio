@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Godot;
 
@@ -8,8 +9,8 @@ namespace CarmineGame.Autoload;
 /// </summary>
 public enum PerspectiveMode
 {
-    SideScroller,
-    TopDown
+	SideScroller,
+	TopDown
 }
 
 /// <summary>
@@ -17,119 +18,125 @@ public enum PerspectiveMode
 /// </summary>
 public partial class RunManager : Node
 {
-    private const float DefaultMaxVitality = 100.0f;
-    private const ulong LootSeedOffset = 1337UL;
+	private const float DefaultMaxVitality = 100.0f;
+	private const ulong LootSeedOffset = 1337UL;
 
-    /// <summary>Singleton instance registered by the Godot Autoload system.</summary>
-    public static RunManager Instance { get; private set; } = null!;
+	/// <summary>Singleton instance registered by the Godot Autoload system.</summary>
+	public static RunManager Instance { get; private set; } = null!;
 
-    private readonly List<Resource> _acquiredItems = new();
+	private readonly List<Resource> _acquiredItems = new();
 
-    public PerspectiveMode CurrentPerspective { get; private set; } = PerspectiveMode.SideScroller;
-    public ulong MasterSeed { get; private set; }
-    public RandomNumberGenerator RoomRng { get; } = new();
-    public RandomNumberGenerator LootRng { get; } = new();
+	public PerspectiveMode CurrentPerspective { get; private set; } = PerspectiveMode.SideScroller;
+	public ulong MasterSeed { get; private set; }
+	public RandomNumberGenerator RoomRng { get; } = new();
+	public RandomNumberGenerator LootRng { get; } = new();
 
-    // Persistent player data across room transitions
-    public float CurrentVitality { get; set; } = DefaultMaxVitality;
-    public float MaxVitality { get; set; } = DefaultMaxVitality;
-    public IReadOnlyList<Resource> AcquiredItems => _acquiredItems;
-    public int EnemiesKilledCount { get; private set; }
-    public int RoomsClearedCount { get; private set; }
+	// Persistent player data across room transitions
+	public float CurrentVitality { get; set; } = DefaultMaxVitality;
+	public float MaxVitality { get; set; } = DefaultMaxVitality;
+	public IReadOnlyList<Resource> AcquiredItems => _acquiredItems;
+	public int EnemiesKilledCount { get; private set; }
+	public int RoomsClearedCount { get; private set; }
 
-    public override void _EnterTree()
-    {
-        if (Instance is not null && Instance != this)
-        {
-            GD.PushWarning("RunManager: duplicate instance detected, freeing extra node.");
-            QueueFree();
-            return;
-        }
+	public override void _EnterTree()
+	{
+		if (Instance is not null && Instance != this)
+		{
+			GD.PushWarning("RunManager: duplicate instance detected, freeing extra node.");
+			QueueFree();
+			return;
+		}
 
-        Instance = this;
-    }
+		Instance = this;
+	}
 
-    public override void _Ready()
-    {
-        if (EventBus.Instance is not null)
-        {
-            EventBus.Instance.OnEnemyKilled += HandleEnemyKilled;
-            EventBus.Instance.OnRoomCleared += HandleRoomCleared;
-        }
-    }
+	public override void _Ready()
+	{
+		if (Instance != this)
+		{
+			return;
+		}
 
-    public override void _ExitTree()
-    {
-        if (EventBus.Instance is not null)
-        {
-            EventBus.Instance.OnEnemyKilled -= HandleEnemyKilled;
-            EventBus.Instance.OnRoomCleared -= HandleRoomCleared;
-        }
+		if (EventBus.Instance is not null)
+		{
+			EventBus.Instance.OnEnemyKilled += HandleEnemyKilled;
+			EventBus.Instance.OnRoomCleared += HandleRoomCleared;
+		}
+	}
 
-        if (Instance == this)
-        {
-            Instance = null!;
-        }
-    }
+	public override void _ExitTree()
+	{
+		if (EventBus.Instance is not null)
+		{
+			EventBus.Instance.OnEnemyKilled -= HandleEnemyKilled;
+			EventBus.Instance.OnRoomCleared -= HandleRoomCleared;
+		}
 
-    /// <summary>
-    /// Initializes a new run with either a provided deterministic seed or a newly generated 64-bit seed.
-    /// </summary>
-    public void StartNewRun(ulong? customSeed = null)
-    {
-        MasterSeed = customSeed ?? (((ulong)GD.Randi() << 32) | GD.Randi());
-        RoomRng.Seed = MasterSeed;
-        LootRng.Seed = unchecked(MasterSeed + LootSeedOffset);
+		if (Instance == this)
+		{
+			Instance = null!;
+		}
+	}
 
-        CurrentPerspective = PerspectiveMode.SideScroller;
-        MaxVitality = DefaultMaxVitality;
-        CurrentVitality = MaxVitality;
-        _acquiredItems.Clear();
-        EnemiesKilledCount = 0;
-        RoomsClearedCount = 0;
-    }
+	/// <summary>
+	/// Initializes a new run with either a provided deterministic seed or a newly generated 64-bit seed.
+	/// </summary>
+	public void StartNewRun(ulong? customSeed = null)
+	{
+		MasterSeed = customSeed ?? (((ulong)GD.Randi() << 32) | GD.Randi());
+		RoomRng.Seed = MasterSeed;
+		LootRng.Seed = unchecked(MasterSeed + LootSeedOffset);
 
-    /// <summary>
-    /// Switches the active room perspective and notifies listeners when it changes.
-    /// </summary>
-    public void SetPerspective(PerspectiveMode mode)
-    {
-        if (CurrentPerspective == mode)
-        {
-            return;
-        }
+		CurrentPerspective = PerspectiveMode.SideScroller;
+		MaxVitality = DefaultMaxVitality;
+		CurrentVitality = MaxVitality;
+		_acquiredItems.Clear();
+		EnemiesKilledCount = 0;
+		RoomsClearedCount = 0;
+	}
 
-        CurrentPerspective = mode;
-        EventBus.Instance?.EmitPerspectiveChanged(mode);
-    }
+	/// <summary>
+	/// Switches the active room perspective and notifies listeners when it changes.
+	/// </summary>
+	public void SetPerspective(PerspectiveMode mode)
+	{
+		if (CurrentPerspective == mode)
+		{
+			return;
+		}
 
-    /// <summary>
-    /// Alternates between SideScroller and TopDown perspectives (e.g. via trapdoors).
-    /// </summary>
-    public void TogglePerspective()
-    {
-        PerspectiveMode next = CurrentPerspective == PerspectiveMode.SideScroller
-            ? PerspectiveMode.TopDown
-            : PerspectiveMode.SideScroller;
-        SetPerspective(next);
-    }
+		CurrentPerspective = mode;
+		EventBus.Instance?.EmitPerspectiveChanged(mode);
+	}
 
-    /// <summary>
-    /// Records an acquired item resource for the current run and broadcasts the acquisition event.
-    /// </summary>
-    public void AcquireItem(Resource item)
-    {
-        _acquiredItems.Add(item);
-        EventBus.Instance?.EmitItemAcquired(item);
-    }
+	/// <summary>
+	/// Alternates between SideScroller and TopDown perspectives (e.g. via trapdoors).
+	/// </summary>
+	public void TogglePerspective()
+	{
+		PerspectiveMode next = CurrentPerspective == PerspectiveMode.SideScroller
+			? PerspectiveMode.TopDown
+			: PerspectiveMode.SideScroller;
+		SetPerspective(next);
+	}
 
-    private void HandleEnemyKilled(Node2D _enemy, Vector2 _globalPos, float _overkillDamage)
-    {
-        EnemiesKilledCount++;
-    }
+	/// <summary>
+	/// Records an acquired item resource for the current run and broadcasts the acquisition event.
+	/// </summary>
+	public void AcquireItem(Resource item)
+	{
+		ArgumentNullException.ThrowIfNull(item);
+		_acquiredItems.Add(item);
+		EventBus.Instance?.EmitItemAcquired(item);
+	}
 
-    private void HandleRoomCleared()
-    {
-        RoomsClearedCount++;
-    }
+	private void HandleEnemyKilled(Node2D _enemy, Vector2 _globalPos, float _overkillDamage)
+	{
+		EnemiesKilledCount++;
+	}
+
+	private void HandleRoomCleared()
+	{
+		RoomsClearedCount++;
+	}
 }

@@ -1,8 +1,8 @@
-[gd_scene format=3 uid="uid://d3amslunuio1s"]
+[gd_scene format=3 uid="uid://dumraf7d8qd35"]
 
-[ext_resource type="Script" path="res://scenes/TestVitality.cs" id="1_epypp"]
-[ext_resource type="Script" path="res://components/StatSheet.cs" id="2_0hol4"]
-[ext_resource type="Script" path="res://components/VitalityComponent.cs" id="3_q6r6c"]
+[ext_resource type="Script" uid="uid://jkvjklpdc6im" path="res://scenes/TestVitality.cs" id="1_epypp"]
+[ext_resource type="Script" uid="uid://nj0dmael622g" path="res://components/StatSheet.cs" id="2_0hol4"]
+[ext_resource type="Script" uid="uid://cbky60bbtppfm" path="res://components/VitalityComponent.cs" id="3_q6r6c"]
 
 [node name="Node2D" type="Node2D" unique_id=2140404597]
 script = ExtResource("1_epypp")
