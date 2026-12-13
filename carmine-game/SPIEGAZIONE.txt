@@ -1,0 +1,202 @@
+================================================================================
+GUIDA COMPLETA AL PROGETTO - "CARMINE GAME" (ROGUELIKE 2D)
+Stato attuale: Architettura Core completata | Prossimo step: Personaggio & Nemici
+Motore: Godot Engine 4.8 (.NET / C# 12) | Risoluzione: 640x360 (Pixel Art)
+================================================================================
+
+
+1. COS'È IL GIOCO E COME FUNZIONA (IL CONCEPT)
+--------------------------------------------------------------------------------
+Stiamo sviluppando un roguelike 2D d'azione veloce e frenetico, ispirato a
+Dead Cells, Enter the Gungeon, The Binding of Isaac e Hades.
+
+Le 3 meccaniche principali che rendono il gioco unico sono:
+- LA "FONTE VITALE" (Vitality-as-Time):
+  La vita del giocatore non sta ferma: scende costantemente come una clessidra.
+  Per sopravvivere bisogna giocare all'attacco e con precisione: la barra si
+  ricarica uccidendo nemici, facendo schivate perfette (perfect dodge), finendo
+  una stanza oppure restando 6 secondi senza subire colpi (bonus No-Hit che
+  rallenta il decadimento del 25%).
+- CAMBIO DI PROSPETTIVA (Side-Scroller <-> Top-Down):
+  Durante la partita si alternano stanze a scorrimento laterale (dove si salta
+  tra piattaforme come in Dead Cells) e stanze con visuale dall'alto (come in
+  Gungeon/Isaac), collegate tramite botole o portali.
+- REGOLE DEI BOSS & OGGETTI:
+  Gli oggetti modificano le statistiche in tempo reale e i Boss possono imporre
+  regole o malus speciali all'intera partita (run).
+
+
+2. GLOSSARIO RAPIDO: COSA SIGNIFICANO I TERMINI E LE CARTELLE DEL PROGETTO
+--------------------------------------------------------------------------------
+Se aprite il progetto in Godot, vedrete queste cartelle e parole chiave. Ecco
+cosa significano nella pratica:
+
+- NODO (Node): È il mattoncino base di Godot. Esiste il nodo per far muovere un
+  corpo (CharacterBody2D), quello per disegnare uno sprite (AnimatedSprite2D),
+  quello per sentire i colpi (Area2D), quello per i muri (StaticBody2D), ecc.
+- SCENA (.tscn): È un gruppo di nodi salvati insieme come un "pezzo riutilizzabile".
+  Ad esempio: il Personaggio è una scena, il Proiettile è una scena, un Nemico è
+  una scena, una Stanza è una scena.
+- ASSETS (cartella res://assets/):
+  È il magazzino di tutto il materiale grafico e sonoro del gioco: immagini PNG,
+  sprite sheet delle animazioni, tileset per costruire i muri/pavimenti, effetti
+  sonori (spari, passi, esplosioni), musiche e font. Non contiene codice, ma solo
+  file multimediali.
+- AUTOLOAD (cartella res://autoload/):
+  In Godot, quando cambi stanza, tutto ciò che era nella vecchia stanza viene
+  distrutto e ricreato. Un "Autoload" (chiamato anche Singleton) è invece uno
+  script speciale che viene caricato all'avvio del gioco e RESTA SEMPRE VIVO E
+  ATTIVO in sottofondo per tutta la durata del gioco, attraverso tutte le stanze.
+  Noi lo usiamo per EventBus (le comunicazioni) e RunManager (i dati della run).
+- COMPONENTS (cartella res://components/):
+  Sono "pezzi di comportamento" modulari in C# che possiamo attaccare a qualsiasi
+  personaggio o nemico come se fossero accessori (es. StatSheet per le
+  statistiche e VitalityComponent per la Fonte Vitale).
+- RESOURCES (cartella res://resources/):
+  Sono contenitori di dati puri (come StatModifier.cs) che servono a creare
+  oggetti, armi o potenziamenti modificabili direttamente dall'editor di Godot
+  senza dover riscrivere codice.
+- SCRIPTS (cartella res://scripts/):
+  È dove metteremo tutti i nuovi file di codice C# (.cs) per far muovere il
+  giocatore, far volare i proiettili, far ragionare i nemici e aggiornare l'HUD.
+- SCENES (cartella res://scenes/):
+  È dove salviamo tutti i file .tscn assemblati (PlayerSide.tscn, Projectile.tscn,
+  stanze, nemici, menu).
+
+
+3. PERCHÉ ABBIAMO SCELTO GODOT 4.8 (.NET / C#) E RISOLUZIONE 640x360
+--------------------------------------------------------------------------------
+- Perché C# (.NET 10):
+  Un roguelike d'azione con tanti proiettili e nemici ha bisogno di prestazioni
+  massime. Il C# controlla gli errori prima ancora di avviare il gioco, gira
+  molto più veloce di GDScript e ci permette di scrivere codice pulito senza
+  micro-scatti (lag) durante i combattimenti.
+- Perché 640x360:
+  È una risoluzione 16:9 ideale per la pixel art: si ingrandisce perfettamente su
+  schermi Full HD (1920x1080 = esattamente 3x) e 4K (6x) senza sgranare o creare
+  bande nere, ed è abbastanza compatta da permetterci di disegnare personaggi e
+  ambienti velocemente.
+
+
+4. COSA ABBIAMO GIÀ CONFIGURATO NEL MOTORE (project.godot)
+--------------------------------------------------------------------------------
+Abbiamo già impostato le regole fondamentali nelle impostazioni del progetto:
+
+A) GLI 8 PHYSICS LAYERS (Chi sbatte o colpisce chi):
+In Godot ogni oggetto fisico ha un "Layer" (chi sono io) e una "Mask" (con chi
+interagisco). Abbiamo creato 8 livelli ufficiali:
+  1. World            -> Muri, pavimenti e piattaforme.
+  2. PlayerBody       -> Il corpo fisico del giocatore (tocca solo World).
+  3. EnemyBody        -> Il corpo fisico dei nemici (tocca World).
+  4. PlayerHurtbox    -> L'area vulnerabile del giocatore (prende danno).
+  5. EnemyHurtbox     -> L'area vulnerabile dei nemici (prende danno).
+  6. PlayerProjectile -> I proiettili sparati da noi (colpiscono World e EnemyHurtbox).
+  7. EnemyProjectile  -> I proiettili dei nemici (colpiscono World e PlayerHurtbox).
+  8. Interactables    -> Botole, porte, forzieri e oggetti da raccogliere.
+Perché è geniale: I nostri proiettili non ci colpiscono mai per sbaglio, i nemici
+non si incastrano tra loro, e quando il giocatore fa il Dash basta spegnere il
+livello 4 (PlayerHurtbox) per renderlo intoccabile ai proiettili senza farlo
+cadere sotto il pavimento (livello 1)!
+
+B) I COMANDI (Input Map):
+Già configurati sia per Tastiera/Mouse che per Joypad:
+  - move_left / right / up / down : Movimento (WASD / Frecce / Levetta).
+  - jump     : Salto (Spazio / Tasto basso joypad).
+  - dash     : Scatto istantaneo con invulnerabilità (Tasto Destro Mouse / B).
+  - sprint   : Corsa veloce continua tenendo premuto (Shift sinistro / L3).
+  - shoot    : Sparo (Tasto Sinistro Mouse / Grilletto destro).
+  - interact : Interazione con botole, porte e oggetti (E / X).
+
+
+5. TUTTO IL CODICE CORE GIÀ SCRITTO E COMPILATO IN C#
+--------------------------------------------------------------------------------
+Anche se non c'è ancora il personaggio che corre sullo schermo, tutto il motore
+interno del gioco è già stato scritto, controllato e compilato:
+
+1) autoload/EventBus.cs (Il "Sistema Nervoso"):
+   Permette ai pezzi del gioco di parlarsi senza conoscersi. Esempio: quando un
+   nemico muore, avvisa l'EventBus ("Nemico ucciso!"); automaticamente la Fonte
+   Vitale ricarica vita e la barra sullo schermo si aggiorna, senza che il nemico
+   debba sapere nulla del giocatore.
+2) autoload/RunManager.cs (Il "Regista della Partita"):
+   Mantiene i dati della run tra una stanza e l'altra, sa se siamo in modalità
+   Side-Scroller o Top-Down e gestisce i numeri casuali tramite un Seed unico.
+3) resources/StatModifier.cs & components/StatSheet.cs (Le Statistiche):
+   Calcolano in tempo reale velocità, danno, rateo di fuoco, vita massima e
+   ricarica del dash. Quando aggiungeremo oggetti o malus dei Boss, basterà
+   applicare uno StatModifier e tutto si aggiornerà da solo.
+4) components/VitalityComponent.cs (La "Fonte Vitale"):
+   Gestisce la vita che scende nel tempo, il bonus No-Hit dopo 6 secondi senza
+   danni, l'invulnerabilità temporanea quando si viene colpiti e la ricarica
+   su kill, schivata perfetta o fine stanza.
+5) scenes/TestVitality.tscn:
+   Scena di prova che abbiamo usato per verificare che il sistema della vita
+   funzioni e che C# compili a zero errori.
+
+
+6. COLLABORAZIONE IN TEAM: GITHUB E IL FILE "AGENT.md"
+--------------------------------------------------------------------------------
+- GitHub + .gitignore:
+  La repository è sincronizzata online. Il file .gitignore blocca i file di cache
+  pesanti di Godot/Windows così scaricare e caricare modifiche è istantaneo.
+- AGENT.md (Il manuale per l'Intelligenza Artificiale):
+  È un file di testo nella cartella principale. Godot lo ignora, ma quando uno
+  di noi apre il progetto nell'editor (es. Antigravity), l'AI lo legge subito e
+  conosce già tutte le nostre regole (layers, comandi, struttura cartelle, C#).
+  Così l'AI non rompe il lavoro degli altri e non inventa nomi sbagliati.
+
+
+7. COME DEVE PREPARARE IL PC OGNI MEMBRO DEL TEAM
+--------------------------------------------------------------------------------
+1. Installare Godot Engine 4.8 versione .NET (ATTENZIONE: serve la versione .NET,
+   non quella standard, altrimenti non legge C#).
+2. Installare Microsoft .NET 10 SDK (aprire Terminale/PowerShell e scrivere:
+   winget install Microsoft.DotNet.SDK.10) altrimenti MSBuild dà errore.
+3. Installare GitHub Desktop, clonare la repository e ricordarsi sempre:
+   - PRIMA di lavorare -> "Fetch / Pull origin" (scarica le novità degli altri).
+   - DOPO aver lavorato -> "Commit" e "Push origin" (invia le tue modifiche).
+
+
+8. COME CONTINUARE DA QUI: ROADMAP PASSO-PASSO
+--------------------------------------------------------------------------------
+Ora che le fondamenta sono finite al 100%, ecco come proseguiamo step-by-step:
+
+FASE 3A - Creare il Proiettile (Projectile):
+- Scrivere scripts/projectiles/Projectile.cs (movimento dritto, danno, distruzione
+  quando tocca un muro o un nemico).
+- Montare scenes/projectiles/Projectile.tscn (nodo Area2D su Layer 6 con
+  CollisionShape2D e grafica provvisoria) e salvarlo.
+
+FASE 3B - Creare il Personaggio Side-Scroller (PlayerSide):
+- Scrivere scripts/player/PlayerSideController.cs con:
+  * Movimento fluido e scattante (accelerazione, attrito, Sprint su Shift).
+  * Salto reattivo con Coyote Time (puoi saltare un attimo dopo aver lasciato il
+    bordo), Jump Buffering (se premi salto un attimo prima di toccare terra salta
+    subito) e salto variabile (tocco breve = saltino, tenuto premuto = salto alto).
+  * Dash istantaneo sul tasto destro che disattiva temporaneamente PlayerHurtbox
+    (i-frames per schivare i colpi).
+  * Mira a 360° con mouse o levetta destra del controller e sparo continuo.
+  * Cambio automatico delle animazioni (idle, run, sprint, jump, fall, dash) +
+    effetto Squash & Stretch (si allunga nel salto e si schiaccia all'atterraggio).
+- Montare scenes/player/PlayerSide.tscn (CharacterBody2D su Layer 2, figli:
+  CollisionShape2D, StatSheet, VitalityComponent, PlayerHurtbox su Layer 4,
+  VisualRoot con AnimatedSprite2D + WeaponPivot + Muzzle per far partire i colpi).
+
+FASE 3C - Stanza di Prova (TestRoom) & Interfaccia (HUD):
+- Creare scenes/rooms/TestRoom.tscn con pavimento e piattaforme (StaticBody2D su
+  Layer 1), una Camera2D che segue il personaggio e una barra vita sullo schermo
+  (CanvasLayer + ProgressBar) collegata all'EventBus per vedere la Fonte Vitale.
+- Premere F6 in Godot per testare movimenti, salti, dash e spari!
+
+FASE 4 - Primo Nemico & Loop di Gioco Completo:
+- Creare un nemico base (es. Slime o Torretta) con EnemyHurtbox (Layer 5) e
+  VitalityComponent/HP.
+- Quando il nostro proiettile (Layer 6) tocca EnemyHurtbox (Layer 5), il nemico
+  prende danno; quando muore, lancia l'evento su EventBus e ricarica la nostra
+  Fonte Vitale in tempo reale.
+
+FASE 5 - Modalità Top-Down, Botole & Generazione Stanze:
+- Creare PlayerTopDown.tscn (movimento 8 direzioni senza gravità) e la Botola
+  (Interactable su Layer 8) che usa RunManager per passare da una stanza
+  Side-Scroller a una Top-Down mantenendo vita e potenziamenti.
+================================================================================

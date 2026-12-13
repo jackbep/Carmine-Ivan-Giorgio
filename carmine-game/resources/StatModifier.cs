@@ -7,16 +7,16 @@ namespace CarmineGame.Resources;
 /// </summary>
 public enum StatType
 {
-    MaxVitality,
-    VitalityDecayRate,
-    VitalityGainKill,
-    VitalityGainDodge,
-    MoveSpeed,
-    SprintMultiplier,
-    DashCooldown,
-    FireRate,
-    BulletDamage,
-    BulletSpeed
+	MaxVitality,
+	VitalityDecayRate,
+	VitalityGainKill,
+	VitalityGainDodge,
+	MoveSpeed,
+	SprintMultiplier,
+	DashCooldown,
+	FireRate,
+	BulletDamage,
+	BulletSpeed
 }
 
 /// <summary>
@@ -24,10 +24,10 @@ public enum StatType
 /// </summary>
 public enum ModifierOperation
 {
-    FlatAdd,
-    PercentAdd,
-    Multiply,
-    Override
+	FlatAdd,
+	PercentAdd,
+	Multiply,
+	Override
 }
 
 /// <summary>
@@ -36,29 +36,29 @@ public enum ModifierOperation
 [GlobalClass]
 public partial class StatModifier : Resource
 {
-    private static readonly StringName EmptySourceId = new(string.Empty);
+	private static readonly StringName EmptySourceId = new(string.Empty);
 
-    [Export]
-    public StatType Stat { get; set; } = StatType.MaxVitality;
+	[Export]
+	public StatType Stat { get; set; } = StatType.MaxVitality;
 
-    [Export]
-    public ModifierOperation Operation { get; set; } = ModifierOperation.FlatAdd;
+	[Export]
+	public ModifierOperation Operation { get; set; } = ModifierOperation.FlatAdd;
 
-    [Export]
-    public float Value { get; set; }
+	[Export]
+	public float Value { get; set; }
 
-    [Export]
-    public StringName SourceId { get; set; } = EmptySourceId;
+	[Export]
+	public StringName SourceId { get; set; } = EmptySourceId;
 
-    public StatModifier()
-    {
-    }
+	public StatModifier()
+	{
+	}
 
-    public StatModifier(StatType stat, ModifierOperation operation, float value, StringName sourceId)
-    {
-        Stat = stat;
-        Operation = operation;
-        Value = value;
-        SourceId = sourceId;
-    }
+	public StatModifier(StatType stat, ModifierOperation operation, float value, StringName sourceId)
+	{
+		Stat = stat;
+		Operation = operation;
+		Value = value;
+		SourceId = sourceId;
+	}
 }

@@ -12,232 +12,232 @@ namespace CarmineGame.Components;
 [GlobalClass]
 public partial class VitalityComponent : Node
 {
-    [Export]
-    public StatSheet? StatSheet { get; set; }
+	[Export]
+	public StatSheet? StatSheet { get; set; }
 
-    [Export]
-    public bool IsPlayer { get; set; } = true;
+	[Export]
+	public bool IsPlayer { get; set; } = true;
 
-    [Export]
-    public float NoHitThreshold { get; set; } = 6.0f;
+	[Export]
+	public float NoHitThreshold { get; set; } = 6.0f;
 
-    [Export(PropertyHint.Range, "0.0,1.0,0.05")]
-    public float NoHitDecayMultiplier { get; set; } = 0.75f;
+	[Export(PropertyHint.Range, "0.0,1.0,0.05")]
+	public float NoHitDecayMultiplier { get; set; } = 0.75f;
 
-    [Export]
-    public float RoomClearBonus { get; set; } = 15.0f;
+	[Export]
+	public float RoomClearBonus { get; set; } = 15.0f;
 
-    public float CurrentVitality { get; private set; } = 100.0f;
-    public bool IsDecayPaused { get; set; }
-    public float NoHitTimer { get; private set; }
-    public float RemainingInvulnerability => _invulnerabilityTimer;
-    public bool IsInvulnerable => _manualInvulnerable || _invulnerabilityTimer > 0.0f;
-    public bool IsNoHitBonusActive => NoHitTimer >= NoHitThreshold;
+	public float CurrentVitality { get; private set; } = 100.0f;
+	public bool IsDecayPaused { get; set; }
+	public float NoHitTimer { get; private set; }
+	public float RemainingInvulnerability => _invulnerabilityTimer;
+	public bool IsInvulnerable => _manualInvulnerable || _invulnerabilityTimer > 0.0f;
+	public bool IsNoHitBonusActive => NoHitTimer >= NoHitThreshold;
 
-    public event Action<float, float>? OnVitalityChanged;
-    public event Action? OnVitalityDepleted;
+	public event Action<float, float>? OnVitalityChanged;
+	public event Action? OnVitalityDepleted;
 
-    private bool _manualInvulnerable;
-    private float _invulnerabilityTimer;
+	private bool _manualInvulnerable;
+	private float _invulnerabilityTimer;
 
-    public override void _Ready()
-    {
-        if (StatSheet is null)
-        {
-            GD.PushError($"{nameof(VitalityComponent)} on '{Name}' requires a {nameof(Components.StatSheet)} reference.");
-            return;
-        }
+	public override void _Ready()
+	{
+		if (StatSheet is null)
+		{
+			GD.PushError($"{nameof(VitalityComponent)} on '{Name}' requires a {nameof(Components.StatSheet)} reference.");
+			return;
+		}
 
-        float maxVitality = StatSheet.GetStat(StatType.MaxVitality);
+		float maxVitality = StatSheet.GetStat(StatType.MaxVitality);
 
-        if (IsPlayer)
-        {
-            CurrentVitality = RunManager.Instance is not null
-                ? Mathf.Clamp(RunManager.Instance.CurrentVitality, 0.0f, maxVitality)
-                : maxVitality;
+		if (IsPlayer)
+		{
+			CurrentVitality = RunManager.Instance is not null
+				? Mathf.Clamp(RunManager.Instance.CurrentVitality, 0.0f, maxVitality)
+				: maxVitality;
 
-            if (EventBus.Instance is not null)
-            {
-                EventBus.Instance.OnEnemyKilled += HandleEnemyKilled;
-                EventBus.Instance.OnPerfectDodgePerformed += HandlePerfectDodge;
-                EventBus.Instance.OnRoomCleared += HandleRoomCleared;
-            }
-        }
-        else
-        {
-            CurrentVitality = maxVitality;
-        }
+			if (EventBus.Instance is not null)
+			{
+				EventBus.Instance.OnEnemyKilled += HandleEnemyKilled;
+				EventBus.Instance.OnPerfectDodgePerformed += HandlePerfectDodge;
+				EventBus.Instance.OnRoomCleared += HandleRoomCleared;
+			}
+		}
+		else
+		{
+			CurrentVitality = maxVitality;
+		}
 
-        StatSheet.OnStatChanged += HandleStatChanged;
-        EmitSync(maxVitality);
-    }
+		StatSheet.OnStatChanged += HandleStatChanged;
+		EmitSync(maxVitality);
+	}
 
-    public override void _ExitTree()
-    {
-        if (StatSheet is not null)
-        {
-            StatSheet.OnStatChanged -= HandleStatChanged;
-        }
+	public override void _ExitTree()
+	{
+		if (StatSheet is not null)
+		{
+			StatSheet.OnStatChanged -= HandleStatChanged;
+		}
 
-        if (IsPlayer && EventBus.Instance is not null)
-        {
-            EventBus.Instance.OnEnemyKilled -= HandleEnemyKilled;
-            EventBus.Instance.OnPerfectDodgePerformed -= HandlePerfectDodge;
-            EventBus.Instance.OnRoomCleared -= HandleRoomCleared;
-        }
-    }
+		if (EventBus.Instance is not null)
+		{
+			EventBus.Instance.OnEnemyKilled -= HandleEnemyKilled;
+			EventBus.Instance.OnPerfectDodgePerformed -= HandlePerfectDodge;
+			EventBus.Instance.OnRoomCleared -= HandleRoomCleared;
+		}
+	}
 
-    public override void _Process(double delta)
-    {
-        float dt = (float)delta;
+	public override void _Process(double delta)
+	{
+		float dt = (float)delta;
 
-        if (_invulnerabilityTimer > 0.0f)
-        {
-            _invulnerabilityTimer = MathF.Max(0.0f, _invulnerabilityTimer - dt);
-        }
+		if (_invulnerabilityTimer > 0.0f)
+		{
+			_invulnerabilityTimer = MathF.Max(0.0f, _invulnerabilityTimer - dt);
+		}
 
-        if (!IsPlayer || IsDecayPaused || CurrentVitality <= 0.0f || StatSheet is null)
-        {
-            return;
-        }
+		if (!IsPlayer || IsDecayPaused || CurrentVitality <= 0.0f || StatSheet is null)
+		{
+			return;
+		}
 
-        NoHitTimer += dt;
-        float decayRate = StatSheet.GetStat(StatType.VitalityDecayRate);
+		NoHitTimer += dt;
+		float decayRate = StatSheet.GetStat(StatType.VitalityDecayRate);
 
-        if (NoHitTimer >= NoHitThreshold)
-        {
-            decayRate *= NoHitDecayMultiplier;
-        }
+		if (NoHitTimer >= NoHitThreshold)
+		{
+			decayRate *= NoHitDecayMultiplier;
+		}
 
-        ModifyVitality(-decayRate * dt);
-    }
+		ModifyVitality(-decayRate * dt);
+	}
 
-    /// <summary>
-    /// Grants temporary invulnerability frames (i-frames) for at least <paramref name="duration"/> seconds.
-    /// </summary>
-    public void StartInvulnerability(float duration)
-    {
-        if (duration > _invulnerabilityTimer)
-        {
-            _invulnerabilityTimer = duration;
-        }
-    }
+	/// <summary>
+	/// Grants temporary invulnerability frames (i-frames) for at least <paramref name="duration"/> seconds.
+	/// </summary>
+	public void StartInvulnerability(float duration)
+	{
+		if (duration > _invulnerabilityTimer)
+		{
+			_invulnerabilityTimer = duration;
+		}
+	}
 
-    /// <summary>
-    /// Toggles persistent manual invulnerability (e.g. cutscenes or room transitions).
-    /// </summary>
-    public void SetManualInvulnerable(bool invulnerable)
-    {
-        _manualInvulnerable = invulnerable;
-    }
+	/// <summary>
+	/// Toggles persistent manual invulnerability (e.g. cutscenes or room transitions).
+	/// </summary>
+	public void SetManualInvulnerable(bool invulnerable)
+	{
+		_manualInvulnerable = invulnerable;
+	}
 
-    /// <summary>
-    /// Adjusts current vitality, clamps within [0, MaxVitality], and synchronizes listeners.
-    /// </summary>
-    public void ModifyVitality(float amount)
-    {
-        if (StatSheet is null)
-        {
-            return;
-        }
+	/// <summary>
+	/// Adjusts current vitality, clamps within [0, MaxVitality], and synchronizes listeners.
+	/// </summary>
+	public void ModifyVitality(float amount)
+	{
+		if (StatSheet is null)
+		{
+			return;
+		}
 
-        float maxVitality = StatSheet.GetStat(StatType.MaxVitality);
-        float previous = CurrentVitality;
-        CurrentVitality = Mathf.Clamp(CurrentVitality + amount, 0.0f, maxVitality);
+		float maxVitality = StatSheet.GetStat(StatType.MaxVitality);
+		float previous = CurrentVitality;
+		CurrentVitality = Mathf.Clamp(CurrentVitality + amount, 0.0f, maxVitality);
 
-        if (IsPlayer && RunManager.Instance is not null)
-        {
-            RunManager.Instance.CurrentVitality = CurrentVitality;
-            RunManager.Instance.MaxVitality = maxVitality;
-        }
+		if (IsPlayer && RunManager.Instance is not null)
+		{
+			RunManager.Instance.CurrentVitality = CurrentVitality;
+			RunManager.Instance.MaxVitality = maxVitality;
+		}
 
-        EmitSync(maxVitality);
+		EmitSync(maxVitality);
 
-        if (previous > 0.0f && CurrentVitality <= 0.0f)
-        {
-            OnVitalityDepleted?.Invoke();
-            if (IsPlayer)
-            {
-                EventBus.Instance?.EmitVitalityDepleted();
-            }
-        }
-    }
+		if (previous > 0.0f && CurrentVitality <= 0.0f)
+		{
+			OnVitalityDepleted?.Invoke();
+			if (IsPlayer)
+			{
+				EventBus.Instance?.EmitVitalityDepleted();
+			}
+		}
+	}
 
-    /// <summary>
-    /// Applies damage unless invulnerable or already depleted, resetting the No-Hit streak.
-    /// </summary>
-    public void TakeDamage(float amount, Node2D? source = null)
-    {
-        if (amount <= 0.0f || IsInvulnerable || CurrentVitality <= 0.0f)
-        {
-            return;
-        }
+	/// <summary>
+	/// Applies damage unless invulnerable or already depleted, resetting the No-Hit streak.
+	/// </summary>
+	public void TakeDamage(float amount, Node2D? source = null)
+	{
+		if (amount <= 0.0f || IsInvulnerable || CurrentVitality <= 0.0f)
+		{
+			return;
+		}
 
-        NoHitTimer = 0.0f;
-        ModifyVitality(-amount);
+		NoHitTimer = 0.0f;
+		ModifyVitality(-amount);
 
-        if (IsPlayer)
-        {
-            EventBus.Instance?.EmitPlayerDamaged(amount, source);
-        }
-    }
+		if (IsPlayer)
+		{
+			EventBus.Instance?.EmitPlayerDamaged(amount, source);
+		}
+	}
 
-    private void HandleEnemyKilled(Node2D _enemy, Vector2 _globalPos, float _overkillDamage)
-    {
-        if (StatSheet is null)
-        {
-            return;
-        }
+	private void HandleEnemyKilled(Node2D _enemy, Vector2 _globalPos, float _overkillDamage)
+	{
+		if (StatSheet is null)
+		{
+			return;
+		}
 
-        float gain = StatSheet.GetStat(StatType.VitalityGainKill);
-        ModifyVitality(gain);
-    }
+		float gain = StatSheet.GetStat(StatType.VitalityGainKill);
+		ModifyVitality(gain);
+	}
 
-    private void HandlePerfectDodge(Vector2 _globalPos)
-    {
-        if (StatSheet is null)
-        {
-            return;
-        }
+	private void HandlePerfectDodge(Vector2 _globalPos)
+	{
+		if (StatSheet is null)
+		{
+			return;
+		}
 
-        float gain = StatSheet.GetStat(StatType.VitalityGainDodge);
-        ModifyVitality(gain);
-    }
+		float gain = StatSheet.GetStat(StatType.VitalityGainDodge);
+		ModifyVitality(gain);
+	}
 
-    private void HandleRoomCleared()
-    {
-        IsDecayPaused = true;
-        ModifyVitality(RoomClearBonus);
-    }
+	private void HandleRoomCleared()
+	{
+		IsDecayPaused = true;
+		ModifyVitality(RoomClearBonus);
+	}
 
-    private void HandleStatChanged(StatType stat, float newValue)
-    {
-        if (stat != StatType.MaxVitality)
-        {
-            return;
-        }
+	private void HandleStatChanged(StatType stat, float newValue)
+	{
+		if (stat != StatType.MaxVitality)
+		{
+			return;
+		}
 
-        if (CurrentVitality > newValue)
-        {
-            CurrentVitality = newValue;
-        }
+		if (CurrentVitality > newValue)
+		{
+			CurrentVitality = newValue;
+		}
 
-        if (IsPlayer && RunManager.Instance is not null)
-        {
-            RunManager.Instance.CurrentVitality = CurrentVitality;
-            RunManager.Instance.MaxVitality = newValue;
-        }
+		if (IsPlayer && RunManager.Instance is not null)
+		{
+			RunManager.Instance.CurrentVitality = CurrentVitality;
+			RunManager.Instance.MaxVitality = newValue;
+		}
 
-        EmitSync(newValue);
-    }
+		EmitSync(newValue);
+	}
 
-    private void EmitSync(float maxVitality)
-    {
-        OnVitalityChanged?.Invoke(CurrentVitality, maxVitality);
+	private void EmitSync(float maxVitality)
+	{
+		OnVitalityChanged?.Invoke(CurrentVitality, maxVitality);
 
-        if (IsPlayer)
-        {
-            EventBus.Instance?.EmitVitalityChanged(CurrentVitality, maxVitality);
-        }
-    }
+		if (IsPlayer)
+		{
+			EventBus.Instance?.EmitVitalityChanged(CurrentVitality, maxVitality);
+		}
+	}
 }
