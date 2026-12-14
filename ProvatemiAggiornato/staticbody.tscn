@@ -1,0 +1,19 @@
+[gd_scene format=3 uid="uid://dmug5bmhb4ncx"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_0hol4"]
+size = Vector2(434, 41)
+
+[node name="StaticBody2D" type="StaticBody2D" unique_id=1183884320]
+disable_mode = 1
+
+[node name="ColorRect" type="ColorRect" parent="." unique_id=1418905075]
+offset_left = -1.0
+offset_top = 299.0
+offset_right = 433.0
+offset_bottom = 339.0
+color = Color(0.5469876, 0.6039216, 0.38993445, 1)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=182739879]
+visible = false
+position = Vector2(215, 319.5)
+shape = SubResource("RectangleShape2D_0hol4")
