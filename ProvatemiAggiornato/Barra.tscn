@@ -1,0 +1,5 @@
+[gd_scene format=3 uid="uid://bugnqkoqfyn66"]
+
+[node name="ProgressBar" type="ProgressBar" unique_id=981289017]
+offset_right = 262.0
+offset_bottom = 27.0

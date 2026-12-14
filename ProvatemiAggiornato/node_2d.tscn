@@ -1,0 +1,60 @@
+[gd_scene format=3 uid="uid://dumraf7d8qd35"]
+
+[ext_resource type="Script" uid="uid://jkvjklpdc6im" path="res://scenes/TestVitality.cs" id="1_epypp"]
+[ext_resource type="Script" uid="uid://nj0dmael622g" path="res://components/StatSheet.cs" id="2_0hol4"]
+[ext_resource type="Script" uid="uid://cbky60bbtppfm" path="res://components/VitalityComponent.cs" id="3_q6r6c"]
+[ext_resource type="Script" uid="uid://de8onk8j3mdlw" path="res://CharacterBody2d.cs" id="4_0hol4"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_epypp"]
+size = Vector2(16, 58)
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_0hol4"]
+size = Vector2(434, 41)
+
+[node name="Node2D" type="Node2D" unique_id=2140404597]
+script = ExtResource("1_epypp")
+
+[node name="StatSheet" type="Node" parent="." unique_id=1218336414]
+script = ExtResource("2_0hol4")
+
+[node name="VitalityComponent" type="Node" parent="." unique_id=1903024885 node_paths=PackedStringArray("StatSheet")]
+script = ExtResource("3_q6r6c")
+StatSheet = NodePath("../StatSheet")
+
+[node name="ProgressBar" type="ProgressBar" parent="." unique_id=981289017]
+offset_right = 262.0
+offset_bottom = 27.0
+
+[node name="CharacterBody2D2" type="CharacterBody2D" parent="." unique_id=1571392283]
+disable_mode = 2
+script = ExtResource("4_0hol4")
+
+[node name="Sprite2D" type="Sprite2D" parent="CharacterBody2D2" unique_id=1866256598]
+
+[node name="ColorRect" type="ColorRect" parent="CharacterBody2D2" unique_id=222660516]
+offset_left = 133.0
+offset_top = 184.0
+offset_right = 149.0
+offset_bottom = 242.0
+offset_transform_enabled = true
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="CharacterBody2D2" unique_id=1014231286]
+visible = false
+position = Vector2(196, 187)
+shape = SubResource("RectangleShape2D_epypp")
+
+[node name="StaticBody2D2" type="StaticBody2D" parent="." unique_id=47083322]
+disable_mode = 1
+
+[node name="ColorRect" type="ColorRect" parent="StaticBody2D2" unique_id=344128041]
+top_level = true
+offset_top = 269.0
+offset_right = 434.0
+offset_bottom = 309.0
+offset_transform_enabled = true
+color = Color(0.60546875, 0.2503176, 0, 1)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="StaticBody2D2" unique_id=1193137305]
+visible = false
+position = Vector2(215, 319.5)
+shape = SubResource("RectangleShape2D_0hol4")
