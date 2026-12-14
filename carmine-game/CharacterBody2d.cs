@@ -19,9 +19,9 @@ public partial class CharacterBody2d : CharacterBody2D
 	[Export] public float CrouchDashDuration = 0.20f;
 
 	[ExportCategory("Salto Reattivo")]
-	[Export] public float JumpVelocity = -480.0f;
+	[Export] public float JumpVelocity = -560.0f;
 	[Export] public float JumpCutMultiplier = 0.45f;
-	[Export] public float FallGravityMultiplier = 1.65f;
+	[Export] public float FallGravityMultiplier = 1.85f;
 	[Export] public float MaxFallSpeed = 950.0f;
 	[Export] public float CoyoteTime = 0.10f;
 	[Export] public float JumpBufferTime = 0.12f;
@@ -36,8 +36,15 @@ public partial class CharacterBody2d : CharacterBody2D
 	[Export(PropertyHint.Range, "0.0,1.0,0.05")] public float DashAfterimageAlpha = 0.55f;
 	[Export] public float SquashStretchRecoverySpeed = 18.0f;
 
+	[ExportCategory("Telecamera")]
+	[Export] public bool ManageCamera = true;
+	[Export] public float CameraSmoothingSpeed = 8.5f;
+	[Export(PropertyHint.Range, "0.25,4.0,0.05")] public float CameraZoom = 1.0f;
+
+	private const int UnconstrainedCameraLimit = 10_000_000;
 	private const double DeathReloadDelaySeconds = 0.5;
 	private const float LandingSquashMinFallSpeed = 80.0f;
+	private const float SurfaceModifierGraceSeconds = 0.05f;
 
 	private static readonly StringName ActionMoveLeft = new("move_left");
 	private static readonly StringName ActionMoveRight = new("move_right");
@@ -52,10 +59,13 @@ public partial class CharacterBody2d : CharacterBody2D
 	private static readonly NodePath ModulateAlphaPath = new("modulate:a");
 
 	private VitalityComponent? _vitalityComponent;
+	private Camera2D? _camera;
 	private CanvasItem? _visualNode;
 	private CanvasItem? _visualTransformNode;
 	private CollisionShape2D? _collisionShape;
 	private Shape2D? _standingShape;
+	private PhysicsShapeQueryParameters2D? _standUpQuery;
+	private Godot.Collections.Array<Rid>? _excludeRids;
 	private SceneTreeTimer? _reloadTimer;
 
 	private Vector2 _baseVisualScale = Vector2.One;
@@ -84,14 +94,22 @@ public partial class CharacterBody2d : CharacterBody2D
 	private float _dashCooldownTimer;
 	private float _ghostSpawnTimer;
 
+	// Modificatori delle piattaforme speciali (Slow, Ice, SpeedBoost)
+	private float _surfaceSpeedMultiplier = 1.0f;
+	private float _surfaceTractionMultiplier = 1.0f;
+	private float _surfaceModifierTimer;
+	private float _speedBoostMultiplier = 1.0f;
+	private float _speedBoostTimer;
+
 	public bool IsCrouching => _isCrouching;
+	public Vector2 CollisionCenterOffset => _baseCollisionPosition;
 
 	public override void _Ready()
 	{
 		_vitalityComponent = GetNodeOrNull<VitalityComponent>(VitalityComponentPath);
-		if (_vitalityComponent is not null)
+		if (_vitalityComponent is not null && IsInstanceValid(_vitalityComponent))
 		{
-			_vitalityComponent.OnDeath += HandleDeath;
+			_vitalityComponent.OnVitalityDepleted += HandleDeath;
 		}
 		else
 		{
@@ -100,13 +118,17 @@ public partial class CharacterBody2d : CharacterBody2D
 
 		InitializeCollisionShape();
 		InitializeVisualNodes();
+		if (ManageCamera)
+		{
+			EnsureCamera();
+		}
 	}
 
 	public override void _ExitTree()
 	{
-		if (_vitalityComponent is not null)
+		if (_vitalityComponent is not null && IsInstanceValid(_vitalityComponent))
 		{
-			_vitalityComponent.OnDeath -= HandleDeath;
+			_vitalityComponent.OnVitalityDepleted -= HandleDeath;
 		}
 
 		if (_reloadTimer is not null && IsInstanceValid(_reloadTimer))
@@ -115,6 +137,91 @@ public partial class CharacterBody2d : CharacterBody2D
 		}
 
 		_reloadTimer = null;
+	}
+
+	/// <summary>
+	/// Returns the player's centered <see cref="Camera2D"/>, creating and configuring it if needed.
+	/// </summary>
+	public Camera2D EnsureCamera()
+	{
+		if (_camera is null || !IsInstanceValid(_camera))
+		{
+			foreach (Node child in GetChildren())
+			{
+				if (child is Camera2D existing)
+				{
+					_camera = existing;
+					break;
+				}
+			}
+
+			if (_camera is null)
+			{
+				_camera = new Camera2D { Name = "PlayerCamera" };
+				AddChild(_camera);
+			}
+		}
+
+		_camera.Position = _baseCollisionPosition;
+		_camera.AnchorMode = Camera2D.AnchorModeEnum.DragCenter;
+		_camera.DragHorizontalEnabled = false;
+		_camera.DragVerticalEnabled = false;
+		_camera.PositionSmoothingEnabled = true;
+		_camera.PositionSmoothingSpeed = CameraSmoothingSpeed;
+		_camera.LimitSmoothed = false;
+		_camera.LimitLeft = -UnconstrainedCameraLimit;
+		_camera.LimitTop = -UnconstrainedCameraLimit;
+		_camera.LimitRight = UnconstrainedCameraLimit;
+		_camera.LimitBottom = UnconstrainedCameraLimit;
+		float zoom = Mathf.Max(0.25f, CameraZoom);
+		_camera.Zoom = new Vector2(zoom, zoom);
+		_camera.MakeCurrent();
+		return _camera;
+	}
+
+	/// <summary>
+	/// Sets horizontal facing direction (+1 right, -1 left) and immediately refreshes the visual transform.
+	/// </summary>
+	public void SetFacingDirection(float direction)
+	{
+		if (Mathf.Abs(direction) <= 0.01f)
+		{
+			return;
+		}
+
+		_facingDirection = Mathf.Sign(direction);
+		ApplyVisualTransform();
+	}
+
+	/// <summary>
+	/// Applicato continuamente dalle piattaforme Slow e Ice mentre il player ci cammina sopra.
+	/// </summary>
+	public void ApplySurfaceModifier(float speedMultiplier, float tractionMultiplier)
+	{
+		_surfaceSpeedMultiplier = Mathf.Max(0.05f, speedMultiplier);
+		_surfaceTractionMultiplier = Mathf.Max(0.05f, tractionMultiplier);
+		_surfaceModifierTimer = SurfaceModifierGraceSeconds;
+	}
+
+	/// <summary>
+	/// Applicato dalle piattaforme SpeedBoost per aumentare la velocita per un certo tempo.
+	/// </summary>
+	public void ApplySpeedBoost(float speedMultiplier, float duration)
+	{
+		_speedBoostMultiplier = Mathf.Max(0.1f, speedMultiplier);
+		_speedBoostTimer = Mathf.Max(_speedBoostTimer, duration);
+	}
+
+	/// <summary>
+	/// Ripristina tutti i modificatori di movimento delle piattaforme (usato da LevelGenerator).
+	/// </summary>
+	public void ResetMovementModifiers()
+	{
+		_surfaceSpeedMultiplier = 1.0f;
+		_surfaceTractionMultiplier = 1.0f;
+		_surfaceModifierTimer = 0.0f;
+		_speedBoostMultiplier = 1.0f;
+		_speedBoostTimer = 0.0f;
 	}
 
 	public override void _PhysicsProcess(double delta)
@@ -128,6 +235,8 @@ public partial class CharacterBody2d : CharacterBody2D
 		float dt = (float)delta;
 		Vector2 velocity = Velocity;
 		bool onFloor = IsOnFloor();
+
+		UpdatePlatformModifiers(dt, onFloor);
 
 		_dashCooldownTimer = Mathf.Max(0f, _dashCooldownTimer - dt);
 		_coyoteTimer = onFloor ? CoyoteTime : Mathf.Max(0f, _coyoteTimer - dt);
@@ -150,7 +259,6 @@ public partial class CharacterBody2d : CharacterBody2D
 
 		bool wantsCrouch = IsCrouchPressed();
 
-		// Gestione ingresso/uscita stato accovacciato fuori dal dash
 		if (_dashTimer <= 0f)
 		{
 			if (onFloor && wantsCrouch)
@@ -163,7 +271,6 @@ public partial class CharacterBody2d : CharacterBody2D
 			}
 		}
 
-		// Avvio Dash (normale o scivolata bassa se accovacciati)
 		if (Input.IsActionJustPressed(ActionDash) && _dashTimer <= 0f && _dashCooldownTimer <= 0f)
 		{
 			StartDash(onFloor && (wantsCrouch || _isCrouching));
@@ -171,7 +278,6 @@ public partial class CharacterBody2d : CharacterBody2D
 
 		if (_dashTimer > 0f)
 		{
-			// Permette di abbassarsi in scivolata anche a meta di un dash a terra
 			if (onFloor && wantsCrouch && !_isCrouching)
 			{
 				_isCrouchDashing = true;
@@ -180,7 +286,7 @@ public partial class CharacterBody2d : CharacterBody2D
 			}
 
 			_dashTimer -= dt;
-			float activeDashSpeed = _isCrouchDashing ? CrouchDashSpeed : DashSpeed;
+			float activeDashSpeed = (_isCrouchDashing ? CrouchDashSpeed : DashSpeed) * _speedBoostMultiplier;
 			velocity.X = _facingDirection * activeDashSpeed;
 			velocity.Y = 0f;
 
@@ -210,7 +316,6 @@ public partial class CharacterBody2d : CharacterBody2D
 				}
 			}
 
-			// Salto immediato (Coyote Time + Jump Buffer), bloccato solo se c'e un soffitto basso sopra
 			if (_jumpBufferTimer > 0f && _coyoteTimer > 0f)
 			{
 				if (!_isCrouching || CanStandUp())
@@ -233,11 +338,17 @@ public partial class CharacterBody2d : CharacterBody2D
 			}
 
 			bool isSprinting = !_isCrouching && IsSprintPressed();
-			float targetSpeed = _isCrouching
+			float baseSpeed = _isCrouching
 				? CrouchSpeed
 				: (isSprinting ? SprintSpeed : WalkSpeed);
-			float accel = onFloor ? GroundAcceleration : AirAcceleration;
-			float friction = onFloor ? GroundFriction : AirFriction;
+
+			float targetSpeed = baseSpeed * _surfaceSpeedMultiplier * _speedBoostMultiplier;
+			float accel = onFloor
+				? GroundAcceleration * _surfaceTractionMultiplier * Mathf.Max(1.0f, _speedBoostMultiplier)
+				: AirAcceleration;
+			float friction = onFloor
+				? GroundFriction * _surfaceTractionMultiplier
+				: AirFriction;
 
 			if (Mathf.Abs(inputX) > 0.01f)
 			{
@@ -268,6 +379,30 @@ public partial class CharacterBody2d : CharacterBody2D
 		UpdateVisualSquashAndStretch(dt);
 	}
 
+	private void UpdatePlatformModifiers(float dt, bool onFloor)
+	{
+		if (_surfaceModifierTimer > 0f)
+		{
+			_surfaceModifierTimer -= dt;
+			if (_surfaceModifierTimer <= 0f || !onFloor)
+			{
+				_surfaceModifierTimer = 0f;
+				_surfaceSpeedMultiplier = 1.0f;
+				_surfaceTractionMultiplier = 1.0f;
+			}
+		}
+
+		if (_speedBoostTimer > 0f)
+		{
+			_speedBoostTimer -= dt;
+			if (_speedBoostTimer <= 0f)
+			{
+				_speedBoostTimer = 0f;
+				_speedBoostMultiplier = 1.0f;
+			}
+		}
+	}
+
 	private void InitializeCollisionShape()
 	{
 		_collisionShape = GetNodeOrNull<CollisionShape2D>("CollisionShape2D");
@@ -289,10 +424,14 @@ public partial class CharacterBody2d : CharacterBody2D
 		}
 
 		_baseCollisionPosition = _collisionShape.Position;
-
-		// Duplica la Shape a runtime per non alterare la risorsa condivisa su disco
 		_standingShape = (Shape2D)_collisionShape.Shape.Duplicate();
 		_collisionShape.Shape = (Shape2D)_collisionShape.Shape.Duplicate();
+		_excludeRids = new Godot.Collections.Array<Rid> { GetRid() };
+		_standUpQuery = new PhysicsShapeQueryParameters2D
+		{
+			Shape = _standingShape,
+			Exclude = _excludeRids
+		};
 
 		switch (_collisionShape.Shape)
 		{
@@ -370,7 +509,7 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private bool CanStandUp()
 	{
-		if (_collisionShape is null || _standingShape is null)
+		if (_collisionShape is null || _standingShape is null || _standUpQuery is null)
 		{
 			return true;
 		}
@@ -381,19 +520,13 @@ public partial class CharacterBody2d : CharacterBody2D
 			return true;
 		}
 
-		// Solleva leggermente la verifica di 1.5px per evitare falsi positivi col pavimento sotto i piedi
 		Transform2D checkTransform = GlobalTransform;
 		checkTransform.Origin = ToGlobal(_baseCollisionPosition + new Vector2(0f, -1.5f));
 
-		PhysicsShapeQueryParameters2D query = new()
-		{
-			Shape = _standingShape,
-			Transform = checkTransform,
-			CollisionMask = CollisionMask,
-			Exclude = new Godot.Collections.Array<Rid> { GetRid() }
-		};
+		_standUpQuery.Transform = checkTransform;
+		_standUpQuery.CollisionMask = CollisionMask;
 
-		return spaceState.IntersectShape(query, 1).Count == 0;
+		return spaceState.IntersectShape(_standUpQuery, 1).Count == 0;
 	}
 
 	private static bool IsCrouchPressed()
@@ -572,7 +705,6 @@ public partial class CharacterBody2d : CharacterBody2D
 			_visualTransformNode.Modulate = _baseVisualModulate;
 		}
 
-		// Se eri in scivolata, resti accovacciato se tieni ancora giu o hai un soffitto basso sopra
 		if (_isCrouching && (!onFloor || !wantsCrouch) && CanStandUp())
 		{
 			SetCrouching(false);
@@ -803,6 +935,7 @@ public partial class CharacterBody2d : CharacterBody2D
 		_isDead = true;
 		_dashTimer = 0f;
 		_isCrouchDashing = false;
+		ResetMovementModifiers();
 		if (_visualTransformNode is not null)
 		{
 			_visualTransformNode.Modulate = _baseVisualModulate;
@@ -818,7 +951,7 @@ public partial class CharacterBody2d : CharacterBody2D
 		SceneTree? tree = GetTree();
 		if (tree is not null)
 		{
-			_reloadTimer = tree.CreateTimer(DeathReloadDelaySeconds);
+			_reloadTimer = tree.CreateTimer(DeathReloadDelaySeconds, processAlways: false);
 			_reloadTimer.Timeout += HandleReloadTimeout;
 		}
 	}

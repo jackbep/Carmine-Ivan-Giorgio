@@ -10,7 +10,8 @@
 - `resources/`: Risorse dati riutilizzabili (`[GlobalClass] Resource`: `StatModifier.cs`).
 - `components/`: Componenti riutilizzabili (`[GlobalClass] Node`: `StatSheet.cs`, `VitalityComponent.cs`).
 - `scenes/`: Scene `.tscn` e relativi script C# di scena (`TestVitality.tscn` — main scene — e `TestVitality.cs`).
-- `scripts/`: Cartella predisposta per script C# di gameplay/sistemi di supporto (attualmente vuota).
+- `scripts/`: Script C# di gameplay/sistemi di supporto.
+  - `scripts/levels/`: generazione procedurale dei livelli side-scroller (vedi sezione dedicata).
 - `assets/`: Cartella predisposta per asset grafici, audio e font (attualmente vuota; `icon.svg` è nella root).
 
 ## Convenzioni C# & Performance
@@ -84,6 +85,18 @@
   - `bool IsNoHitBonusActive`
 - **Eventi locali:** `event Action<float, float>? OnVitalityChanged`, `event Action? OnVitalityDepleted`.
 - **Metodi:** `StartInvulnerability(float duration)`, `SetManualInvulnerable(bool invulnerable)`, `ModifyVitality(float amount)`, `TakeDamage(float amount, Node2D? source = null)`.
+
+### Generazione livelli casuali (`CarmineGame.Levels`, `scripts/levels/`)
+- `LevelPlanner` (static, **C# puro senza tipi Godot**, testabile da console): `LevelPlanner.Generate(ulong seed, int levelNumber, PlayerMotion motion) -> LevelPlan`. Lo stesso seed produce sempre lo stesso livello (RNG SplitMix64 interno).
+  - `PlayerMotion(MoveSpeed, JumpSpeed, Gravity)`: numeri fisici del player usati per garantire che ogni salto del percorso principale sia fattibile (gap <= ~60% della portata massima).
+  - Garanzie: nessuna sovrapposizione (`Swept` = area percorsa dalla piattaforma in movimento, `Reserved` = Swept + margini + 100px di testa libera; i `Reserved` non si intersecano mai), `Corridors` = zone libere sugli archi di salto e sulle colonne dei trampolini, partenza/arrivo sempre `Static`, quota speciali ~16% (tetto ~30%), mai piu' di 2 speciali consecutivi, mai Blinking/Crumbling consecutivi.
+- `PlatformKind`: `Static`, `MovingHorizontal`, `MovingVertical`, `Orbit`, `Blinking`, `Crumbling`, `Bouncy`, `Conveyor`, `OneWay`. Per aggiungerne uno: enum -> `SpecialKinds`/`SpecialWeights`/`MakeSpec`/`ComputeBoxes` in `LevelPlanner` -> comportamento e `_Draw` in `LevelPlatform`.
+- `LevelPlatform` (`AnimatableBody2D`, layer 1 World): un'unica classe con `switch` sul `PlatformKind`; configurata via `Setup(PlatformSpec, Color)` PRIMA di `AddChild`. Sensori `Area2D` (mask 1|2) solo per `Crumbling`/`Bouncy`; gli handler registrano soltanto chi e' sopra, ogni cambio di stato avviene in `_PhysicsProcess`.
+- `LevelGoal` (`Area2D`, layer 8 Interactables): portale d'uscita, evento C# `Reached`.
+- `LevelGenerator` (`[GlobalClass] Node2D`): costruisce il livello, piazza il player (tiene conto dell'offset della sua `CollisionShape2D`), crea camera con limiti, sfondo e label HUD, gestisce caduta nel vuoto (penalita' vita `FallPenalty` + respawn all'ultima piattaforma statica toccata) e, all'arrivo al portale, emette `EventBus.EmitRoomCleared()` e genera (deferred) il livello successivo. Seed: `RunManager.RoomRng`. Parte con `CallDeferred` perche' la scena radice chiama `StartNewRun()` nel proprio `_Ready`. `PlayerMoveSpeed`/`PlayerJumpSpeed` (export) vanno tenuti allineati allo script del player. `DebugSeed != 0` fissa la sequenza; F9 salta al livello successivo.
+- **Economia del tempo (la vita E' il tempo):** default attuali 100 vita, decadimento 3.5/s (~28s), +12 per kill, +15 a fine stanza (`RoomClearBonus`). La lunghezza del livello e' guidata da `TargetClearSeconds` (export di `LevelGenerator`, default 12s, +0.5s per livello fino a +6s): il planner calcola `LevelPlan.EstimatedClearSeconds` (distanza / (MoveSpeed*0.75)). Se cambiate decadimento o bonus, ritarate `TargetClearSeconds`. Caduta nel vuoto = `FallPenalty` (5) + ritorno al checkpoint. Fine tempo (`OnVitalityDepleted`) con `RestartOnTimeUp` ricarica la scena (nuova run, nuovi livelli).
+- `VitalityComponent` mette `IsDecayPaused = true` a fine stanza: `LevelGenerator` lo riporta a `false` quando parte il livello successivo. Chi aggiungera' una schermata di transizione deve fare lo stesso.
+- Scena principale attuale: `scenes/RandomLevels.tscn`.
 
 ## Physics Layers (Non modificare gli indici)
 1. `World`
