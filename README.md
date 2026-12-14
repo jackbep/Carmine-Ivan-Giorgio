@@ -5,13 +5,13 @@ per provare il gioco con la generazione dei livelli casuali, non aprite la carte
 
 #RECENSIONI
 
-<b> Questo gioco è veramente fantastico, potrebbe piacervi a voi</b>
+<b> Questo gioco è veramente fantastico, potrebbe piacervi a voi  </b>
 ~SakaiStrand
-<br>
-<b> Veramente imperdibile, dovevo spenderli qui 25$</b>
+
+<b> Veramente imperdibile, dovevo spenderli qui 25$  </b>
 ~Clavicular
-<br>
-<b> Vi prego giocatelo, va oltre ciò che l'essere umano riesca a comprendere
+
+<b> Vi prego giocatelo, va oltre ciò che l'essere umano riesca a comprendere  </b>
 ~Ivan, Giorgio e Carmine
 
 ![description](tutorial/review1.jpeg)
