@@ -19,9 +19,9 @@ public partial class CharacterBody2d : CharacterBody2D
 	[Export] public float CrouchDashDuration = 0.20f;
 
 	[ExportCategory("Salto Reattivo")]
-	[Export] public float JumpVelocity = -480.0f;
+	[Export] public float JumpVelocity = -560.0f;
 	[Export] public float JumpCutMultiplier = 0.45f;
-	[Export] public float FallGravityMultiplier = 1.65f;
+	[Export] public float FallGravityMultiplier = 1.85f;
 	[Export] public float MaxFallSpeed = 950.0f;
 	[Export] public float CoyoteTime = 0.10f;
 	[Export] public float JumpBufferTime = 0.12f;

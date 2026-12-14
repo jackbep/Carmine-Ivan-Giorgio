@@ -17,8 +17,8 @@ script = ExtResource("2_g57uw")
 script = ExtResource("3_hyck8")
 StatSheet = NodePath("../StatSheet")
 
-[node name="ProgressBar" parent="." instance=ExtResource("4_barra")]
+[node name="ProgressBar" parent="." unique_id=1385202282 instance=ExtResource("4_barra")]
 
-[node name="CharacterBody2D" parent="." instance=ExtResource("5_pers")]
+[node name="CharacterBody2D" parent="." unique_id=1809632779 instance=ExtResource("5_pers")]
 
-[node name="StaticBody2D" parent="." instance=ExtResource("6_stat")]
+[node name="StaticBody2D" parent="." unique_id=1122994169 instance=ExtResource("6_stat")]
