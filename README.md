@@ -2,3 +2,11 @@
 gioco carmine ivan giorgio daje 
 
 per provare il gioco con la generazione dei livelli casuali, non aprite la cartella carmine-game, ma ProvatemiAggiornato
+
+# TUTORIAL
+
+## Appena aprite Godot, cliccate "Importa", scegliete la directory dove è stato clonato il file, come nella seconda foto
+![description](tutorial/primopasso.png)
+
+## E aprite ProvatemiAggiornato
+![description](images/secondopasso.png)
