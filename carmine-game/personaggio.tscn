@@ -3,8 +3,109 @@
 [ext_resource type="Script" uid="uid://de8onk8j3mdlw" path="res://CharacterBody2d.cs" id="1_ix5a4"]
 [ext_resource type="Script" uid="uid://nj0dmael622g" path="res://components/StatSheet.cs" id="2_stat"]
 [ext_resource type="Script" uid="uid://cbky60bbtppfm" path="res://components/VitalityComponent.cs" id="3_vital"]
+[ext_resource type="Texture2D" uid="uid://dlhqel8urfuf3" path="res://resources/sprites/maincharacter.png" id="4_sprite"]
 
-[sub_resource type="PlaceholderTexture2D" id="PlaceholderTexture2D_ix5a4"]
+[sub_resource type="AtlasTexture" id="AtlasTexture_idle_0"]
+atlas = ExtResource("4_sprite")
+region = Rect2(0, 0, 32, 32)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_idle_1"]
+atlas = ExtResource("4_sprite")
+region = Rect2(32, 0, 32, 32)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_idle_2"]
+atlas = ExtResource("4_sprite")
+region = Rect2(64, 0, 32, 32)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_idle_3"]
+atlas = ExtResource("4_sprite")
+region = Rect2(96, 0, 32, 32)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_jump_0"]
+atlas = ExtResource("4_sprite")
+region = Rect2(0, 64, 32, 32)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_jump_1"]
+atlas = ExtResource("4_sprite")
+region = Rect2(32, 64, 32, 32)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_walk_0"]
+atlas = ExtResource("4_sprite")
+region = Rect2(0, 32, 32, 32)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_walk_1"]
+atlas = ExtResource("4_sprite")
+region = Rect2(32, 32, 32, 32)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_walk_2"]
+atlas = ExtResource("4_sprite")
+region = Rect2(64, 32, 32, 32)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_walk_3"]
+atlas = ExtResource("4_sprite")
+region = Rect2(96, 32, 32, 32)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_walk_4"]
+atlas = ExtResource("4_sprite")
+region = Rect2(128, 32, 32, 32)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_walk_5"]
+atlas = ExtResource("4_sprite")
+region = Rect2(160, 32, 32, 32)
+
+[sub_resource type="SpriteFrames" id="SpriteFrames_main"]
+animations = [{
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_idle_0")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_idle_1")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_idle_2")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_idle_3")
+}],
+"loop": 1,
+"name": &"idle",
+"speed": 6.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_jump_0")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_jump_1")
+}],
+"loop": 0,
+"name": &"jump",
+"speed": 8.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_walk_0")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_walk_1")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_walk_2")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_walk_3")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_walk_4")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_walk_5")
+}],
+"loop": 1,
+"name": &"walk",
+"speed": 10.0
+}]
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_epypp"]
 size = Vector2(16, 58)
@@ -12,21 +113,23 @@ size = Vector2(16, 58)
 [node name="CharacterBody2D" type="CharacterBody2D" unique_id=571952492]
 script = ExtResource("1_ix5a4")
 
-[node name="Sprite2D" type="Sprite2D" parent="." unique_id=663768398]
-position = Vector2(196, 187)
-scale = Vector2(16.00002, 57.999992)
-texture = SubResource("PlaceholderTexture2D_ix5a4")
+[node name="AnimatedSprite2D" type="AnimatedSprite2D" parent="." unique_id=663768398]
+texture_filter = 1
+position = Vector2(196, 188)
+scale = Vector2(2, 2)
+sprite_frames = SubResource("SpriteFrames_main")
+animation = &"walk"
+autoplay = "idle"
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1702540548]
 position = Vector2(196, 187)
 shape = SubResource("RectangleShape2D_epypp")
 
-[node name="StatSheet" type="Node" parent="."]
+[node name="StatSheet" type="Node" parent="." unique_id=403507426]
 script = ExtResource("2_stat")
 BaseMaxVitality = 100.0
 BaseVitalityDecayRate = 1.0
 
-[node name="VitalityComponent" type="Node" parent="." node_paths=PackedStringArray("StatSheet")]
+[node name="VitalityComponent" type="Node" parent="." unique_id=1650163166 node_paths=PackedStringArray("StatSheet")]
 script = ExtResource("3_vital")
 StatSheet = NodePath("../StatSheet")
-NoHitDecayMultiplier = 1.0

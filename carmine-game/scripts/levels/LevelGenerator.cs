@@ -31,7 +31,8 @@ public partial class LevelGenerator : Node2D
 		Color PlatformFill,
 		Color PlatformBorder,
 		Color Accent,
-		Color Hazard);
+		Color Hazard,
+		string BackgroundDir);
 
 	private readonly record struct PortalSpec(
 		StageMode Mode,
@@ -184,10 +185,10 @@ public partial class LevelGenerator : Node2D
 
 	private static readonly MinimalPalette[] Palettes =
 	{
-		new("OBSIDIAN // CYAN", new Color("#0a0b0e"), new Color(1f, 1f, 1f, 0.032f), new Color("#141720"), new Color("#262b3b"), new Color("#38f2ff"), new Color("#ff3b5c")),
-		new("GRAPHITE // MINT", new Color("#0a0d0c"), new Color(1f, 1f, 1f, 0.032f), new Color("#131b18"), new Color("#23332d"), new Color("#4ef29b"), new Color("#ff4757")),
-		new("VOID // AMBER", new Color("#0d0b09"), new Color(1f, 1f, 1f, 0.032f), new Color("#1c1813"), new Color("#332b22"), new Color("#ffbe3b"), new Color("#ff3855")),
-		new("MONOLITH // VIOLET", new Color("#0c0a0f"), new Color(1f, 1f, 1f, 0.032f), new Color("#181421"), new Color("#2d253d"), new Color("#b88cff"), new Color("#ff3b5c")),
+		new("OBSIDIAN // CYAN", new Color("#0a0b0e"), new Color(1f, 1f, 1f, 0.032f), new Color("#141720"), new Color("#262b3b"), new Color("#38f2ff"), new Color("#ff3b5c"), "01_obsidian_cyan"),
+		new("GRAPHITE // MINT", new Color("#0a0d0c"), new Color(1f, 1f, 1f, 0.032f), new Color("#131b18"), new Color("#23332d"), new Color("#4ef29b"), new Color("#ff4757"), "02_graphite_mint"),
+		new("VOID // AMBER", new Color("#0d0b09"), new Color(1f, 1f, 1f, 0.032f), new Color("#1c1813"), new Color("#332b22"), new Color("#ffbe3b"), new Color("#ff3855"), "03_void_amber"),
+		new("MONOLITH // VIOLET", new Color("#0c0a0f"), new Color(1f, 1f, 1f, 0.032f), new Color("#181421"), new Color("#2d253d"), new Color("#b88cff"), new Color("#ff3b5c"), "04_monolith_violet"),
 	};
 
 	private static readonly Color PortalColorForward = new("#38f2ff");
@@ -209,6 +210,7 @@ public partial class LevelGenerator : Node2D
 	private const float OneWayThickness = 7f;
 	private const float CrouchGateClearance = 36f;
 	private const int UnconstrainedCameraLimit = 10_000_000;
+	private const string BackgroundRoot = "res://resources/sprites/backgrounds";
 
 	[ExportGroup("Riferimenti")]
 	[Export] public CharacterBody2D? Player { get; set; }
@@ -240,6 +242,14 @@ public partial class LevelGenerator : Node2D
 	[Export] public bool RestartOnTimeUp = true;
 	[Export] public bool ShowHud = true;
 
+	[ExportGroup("Sfondo Parallax")]
+	/// <summary>Scroll factor of sky.png (0 = fixed on screen, 1 = moves with the world).</summary>
+	[Export(PropertyHint.Range, "0.0,1.0,0.01")] public float SkyScroll = 0.05f;
+	[Export(PropertyHint.Range, "0.0,1.0,0.01")] public float FarScroll = 0.3f;
+	[Export(PropertyHint.Range, "0.0,1.0,0.01")] public float NearScroll = 0.6f;
+	/// <summary>Vertical scroll factor of sky.png in the VerticalTower stage (only the sky is used there).</summary>
+	[Export(PropertyHint.Range, "0.0,1.0,0.01")] public float TowerSkyScroll = 0.15f;
+
 	[ExportGroup("Camera & Debug")]
 	[Export] public float CameraLookAheadX = 36f;
 	[Export] public long DebugSeed;
@@ -251,6 +261,9 @@ public partial class LevelGenerator : Node2D
 
 	private Node2D? _container;
 	private Node2D? _backdropCanvas;
+	private Texture2D? _bgSky;
+	private Texture2D? _bgFar;
+	private Texture2D? _bgNear;
 	private Camera2D? _camera;
 
 	private Label? _hudModeLabel;
@@ -299,6 +312,7 @@ public partial class LevelGenerator : Node2D
 	private bool _isGameOver;
 	private float _gameOverGraceTimer;
 	private bool _transitioningLevel;
+	private bool _inGoalSafeZone;
 
 	private Vector2 _cameraLookOffset;
 	private Vector2 _lastBackdropCamPos = new(float.NaN, float.NaN);
@@ -363,7 +377,10 @@ public partial class LevelGenerator : Node2D
 			return;
 		}
 
-		_levelElapsed += dt;
+		if (!_inGoalSafeZone)
+		{
+			_levelElapsed += dt;
+		}
 
 		if (_hazardCooldown > 0f)
 		{
@@ -487,7 +504,8 @@ public partial class LevelGenerator : Node2D
 				new Color("#1c0f13"),
 				new Color("#3d1c25"),
 				PortalColorDeathRun,
-				PortalColorDeathRun),
+				PortalColorDeathRun,
+				"05_crimson_deathrun"),
 			StageMode.ReverseRun => new MinimalPalette(
 				"INVERSE // VIOLET",
 				new Color("#0c0a0f"),
@@ -495,10 +513,12 @@ public partial class LevelGenerator : Node2D
 				new Color("#181421"),
 				new Color("#2d253d"),
 				PortalColorReverse,
-				new Color("#ff3b5c")),
+				new Color("#ff3b5c"),
+				"06_inverse_violet"),
 			_ => Palettes[rng.RangeInt(0, Palettes.Length)]
 		};
 
+		LoadBackdropTextures();
 		ClearLevel();
 
 		_container = new Node2D { Name = "StageRoot" };
@@ -721,6 +741,11 @@ public partial class LevelGenerator : Node2D
 			CreateStaticPlatform(px, py, portalPlatformWidth, spec.Color, false);
 			SpawnPortalWithLabel(spec);
 		}
+
+		float lastCenterX = firstCenterX + dir * ((modes.Length - 1) * stepAdvance);
+		float minX = Mathf.Min(firstCenterX, lastCenterX) - portalPlatformWidth * 0.5f - 24f;
+		float maxX = Mathf.Max(firstCenterX, lastCenterX) + portalPlatformWidth * 0.5f + 24f;
+		SpawnGoalSafeZone(new Rect2(minX, mainY - 240f, maxX - minX, 270f));
 	}
 
 	private static PortalSpec BuildPortalSpec(StageMode mode, Vector2 localSurfacePos)
@@ -769,23 +794,35 @@ public partial class LevelGenerator : Node2D
 
 		float currentY = 0f;
 		float targetTopY = -TowerHeight;
+		float prevX = 0f;
 		int stepIndex = 0;
 
-		while (currentY > targetTopY + 135f)
+		while (currentY > targetTopY + 110f)
 		{
 			float gapY = rng.Range(TowerMinGapY, TowerMaxGapY);
+			if (currentY - gapY <= targetTopY + 105f)
+			{
+				gapY = Mathf.Max(68f, currentY - (targetTopY + 88f));
+			}
+
 			currentY -= gapY;
 			stepIndex++;
 
-			float width = rng.Range(105f, 165f);
-			float x = rng.Range(-halfW + width * 0.5f + 18f, halfW - width * 0.5f - 18f);
+			bool isNearSummit = currentY <= targetTopY + 110f;
+			float width = isNearSummit ? rng.Range(150f, 190f) : rng.Range(110f, 165f);
+			float minAllowedX = -halfW + width * 0.5f + 18f;
+			float maxAllowedX = halfW - width * 0.5f - 18f;
+			float minReachX = Mathf.Max(minAllowedX, prevX - 210f);
+			float maxReachX = Mathf.Min(maxAllowedX, prevX + 210f);
+			float x = rng.Range(minReachX, maxReachX);
+			prevX = x;
 
-			float roll = rng.NextFloat();
+			float roll = isNearSummit ? 1.0f : rng.NextFloat();
 			if (roll < 0.20f)
 			{
-				CreateMovingPlatform(x, currentY, width, new Vector2(rng.Range(60f, 110f), 0f), 2.3f, rng.Range(0f, Mathf.Tau));
+				CreateMovingPlatform(x, currentY, width, new Vector2(rng.Range(55f, 95f), 0f), 2.3f, rng.Range(0f, Mathf.Tau));
 			}
-			else if (roll < 0.32f)
+			else if (roll < 0.30f)
 			{
 				CreateCrumblePlatform(x, currentY, width);
 			}
@@ -793,7 +830,7 @@ public partial class LevelGenerator : Node2D
 			{
 				CreateStaticPlatform(x, currentY, width, _palette.Accent, true);
 
-				if (rng.NextFloat() < 0.24f)
+				if (!isNearSummit && rng.NextFloat() < 0.24f)
 				{
 					SpawnSpringPad(x, currentY - OneWayThickness * 0.5f, TowerSpringJumpSpeed);
 				}
@@ -803,13 +840,14 @@ public partial class LevelGenerator : Node2D
 				}
 			}
 
-			if (stepIndex % 2 == 0 && rng.NextFloat() < 0.78f)
+			bool needSafetyAlt = roll < 0.30f || (stepIndex % 2 == 0 && rng.NextFloat() < 0.78f);
+			if (needSafetyAlt)
 			{
-				float altWidth = rng.Range(95f, 140f);
+				float altWidth = rng.Range(100f, 145f);
 				float altX = x > 0f
 					? rng.Range(-halfW + altWidth * 0.5f + 18f, -35f)
 					: rng.Range(35f, halfW - altWidth * 0.5f - 18f);
-				float altY = currentY + rng.Range(-20f, 20f);
+				float altY = currentY + rng.Range(-16f, 16f);
 
 				CreateStaticPlatform(altX, altY, altWidth, _palette.Accent.Lightened(0.15f), true);
 				if (rng.NextFloat() < 0.45f)
@@ -819,14 +857,15 @@ public partial class LevelGenerator : Node2D
 			}
 		}
 
-		// Summit platform with Forward, Reverse, and DeathRun exit portals
+		// Summit platform is one-way so the player can jump straight up through it and never get stuck underneath
 		float summitY = targetTopY;
-		CreateStaticPlatform(0f, summitY, TowerWidth, _palette.Accent, false);
+		CreateStaticPlatform(0f, summitY, TowerWidth, _palette.Accent, true);
 		float portalSurfaceY = summitY - PlatformThickness * 0.5f;
 
 		SpawnPortalWithLabel(BuildPortalSpec(StageMode.StandardMultiPath, new Vector2(-210f, portalSurfaceY)));
 		SpawnPortalWithLabel(BuildPortalSpec(StageMode.ReverseRun, new Vector2(0f, portalSurfaceY)));
 		SpawnPortalWithLabel(BuildPortalSpec(StageMode.DeathRun, new Vector2(210f, portalSurfaceY)));
+		SpawnGoalSafeZone(new Rect2(-halfW, summitY - 220f, TowerWidth, 214f));
 
 		DrawTowerGuides(halfW, summitY);
 
@@ -846,13 +885,13 @@ public partial class LevelGenerator : Node2D
 		Color wallColor = new(_palette.Accent.R, _palette.Accent.G, _palette.Accent.B, 0.45f);
 		_container.AddChild(new Line2D
 		{
-			Points = new[] { new Vector2(-halfW, 140f), new Vector2(-halfW, summitY - 140f) },
+			Points = new[] { new Vector2(-halfW, 140f), new Vector2(-halfW, summitY - 220f) },
 			Width = 2f,
 			DefaultColor = wallColor
 		});
 		_container.AddChild(new Line2D
 		{
-			Points = new[] { new Vector2(halfW, 140f), new Vector2(halfW, summitY - 140f) },
+			Points = new[] { new Vector2(halfW, 140f), new Vector2(halfW, summitY - 220f) },
 			Width = 2f,
 			DefaultColor = wallColor
 		});
@@ -1668,7 +1707,7 @@ public partial class LevelGenerator : Node2D
 		var title = new Label
 		{
 			Text = spec.Title,
-			Position = spec.LocalSurfacePos + new Vector2(-110f, -86f),
+			Position = spec.LocalSurfacePos + new Vector2(-110f, -112f),
 			CustomMinimumSize = new Vector2(220f, 16f),
 			HorizontalAlignment = HorizontalAlignment.Center,
 			MouseFilter = Control.MouseFilterEnum.Ignore
@@ -1680,7 +1719,7 @@ public partial class LevelGenerator : Node2D
 		var sub = new Label
 		{
 			Text = spec.Subtitle,
-			Position = spec.LocalSurfacePos + new Vector2(-110f, -71f),
+			Position = spec.LocalSurfacePos + new Vector2(-110f, -97f),
 			CustomMinimumSize = new Vector2(220f, 14f),
 			HorizontalAlignment = HorizontalAlignment.Center,
 			MouseFilter = Control.MouseFilterEnum.Ignore
@@ -1688,6 +1727,61 @@ public partial class LevelGenerator : Node2D
 		sub.AddThemeFontSizeOverride("font_size", 8);
 		sub.AddThemeColorOverride("font_color", new Color(0.85f, 0.88f, 0.95f, 0.8f));
 		_container.AddChild(sub);
+	}
+
+	private void SpawnGoalSafeZone(Rect2 localRect)
+	{
+		if (_container is null)
+		{
+			return;
+		}
+
+		var zone = new Area2D
+		{
+			Position = localRect.GetCenter(),
+			CollisionLayer = 0,
+			CollisionMask = PlayerSensorMask,
+			Monitorable = false
+		};
+		zone.AddChild(new CollisionShape2D { Shape = new RectangleShape2D { Size = localRect.Size } });
+		_container.AddChild(zone);
+
+		BindSensor(
+			zone,
+			body =>
+			{
+				if (body is not CharacterBody2D)
+				{
+					return;
+				}
+
+				if (!_inGoalSafeZone)
+				{
+					_inGoalSafeZone = true;
+					if (Vitality is not null && IsInstanceValid(Vitality))
+					{
+						Vitality.IsDecayPaused = true;
+					}
+
+					ShowToast("ZONA PORTALI • TIMER IN PAUSA", _palette.Accent);
+				}
+			},
+			body =>
+			{
+				if (body is not CharacterBody2D || _transitioningLevel)
+				{
+					return;
+				}
+
+				if (_inGoalSafeZone)
+				{
+					_inGoalSafeZone = false;
+					if (Vitality is not null && IsInstanceValid(Vitality))
+					{
+						Vitality.IsDecayPaused = false;
+					}
+				}
+			});
 	}
 
 	private void BindSensor(Area2D area, Area2D.BodyEnteredEventHandler onEnter, Area2D.BodyExitedEventHandler? onExit = null)
@@ -1991,7 +2085,7 @@ public partial class LevelGenerator : Node2D
 	private void CreateMinimalBackdropAndHud()
 	{
 		var backLayer = new CanvasLayer { Layer = -10 };
-		_backdropCanvas = new Node2D();
+		_backdropCanvas = new Node2D { TextureFilter = CanvasItem.TextureFilterEnum.Nearest };
 		_backdropCanvas.Draw += DrawMinimalBackdrop;
 		backLayer.AddChild(_backdropCanvas);
 		AddChild(backLayer);
@@ -2081,6 +2175,20 @@ public partial class LevelGenerator : Node2D
 		}
 	}
 
+	private void LoadBackdropTextures()
+	{
+		string dir = $"{BackgroundRoot}/{_palette.BackgroundDir}";
+		_bgSky = LoadBackdropTexture(dir, "sky");
+		_bgFar = LoadBackdropTexture(dir, "far");
+		_bgNear = LoadBackdropTexture(dir, "near");
+	}
+
+	private static Texture2D? LoadBackdropTexture(string dir, string name)
+	{
+		string path = $"{dir}/{name}.png";
+		return ResourceLoader.Exists(path) ? GD.Load<Texture2D>(path) : null;
+	}
+
 	private void DrawMinimalBackdrop()
 	{
 		if (_backdropCanvas is null)
@@ -2094,6 +2202,90 @@ public partial class LevelGenerator : Node2D
 		Vector2 camPos = _camera is not null && IsInstanceValid(_camera)
 			? _camera.GetScreenCenterPosition()
 			: Vector2.Zero;
+
+		if (_bgSky is null)
+		{
+			DrawFallbackGrid(size, camPos);
+			return;
+		}
+
+		float zoom = _camera is not null && IsInstanceValid(_camera) ? _camera.Zoom.X : 1f;
+
+		if (_currentMode == StageMode.VerticalTower)
+		{
+			// Only the sky is used in the tower: it scrolls vertically (mirrored so it never runs out).
+			DrawBackdropLayer(_bgSky, size, 0f, -camPos.Y * TowerSkyScroll * zoom, true, true);
+			return;
+		}
+
+		DrawBackdropLayer(_bgSky, size, -camPos.X * SkyScroll * zoom, 0f, true, false);
+
+		if (_bgFar is not null)
+		{
+			DrawBackdropLayer(_bgFar, size, -camPos.X * FarScroll * zoom, 0f, false, false);
+		}
+
+		if (_bgNear is not null)
+		{
+			DrawBackdropLayer(_bgNear, size, -camPos.X * NearScroll * zoom, 0f, false, false);
+		}
+	}
+
+	/// <summary>
+	/// Draws a parallax layer scaled to the viewport height. The layer repeats on X (and on Y when
+	/// <paramref name="repeatY"/> is set). <paramref name="mirrorRepeat"/> flips every other tile so layers
+	/// that are not seamless (sky.png) never show a visible joint.
+	/// </summary>
+	private void DrawBackdropLayer(Texture2D tex, Vector2 size, float offsetX, float offsetY, bool mirrorRepeat, bool repeatY)
+	{
+		if (_backdropCanvas is null)
+		{
+			return;
+		}
+
+		float scale = size.Y / tex.GetHeight();
+		float tileW = tex.GetWidth() * scale;
+		float tileH = tex.GetHeight() * scale;
+
+		// Snap to whole screen pixels so Nearest filtering does not shimmer.
+		float originX = Mathf.Round(offsetX);
+		float originY = Mathf.Round(offsetY);
+
+		int firstX = Mathf.FloorToInt(-originX / tileW);
+		int firstY = repeatY ? Mathf.FloorToInt(-originY / tileH) : 0;
+
+		for (int ix = firstX; originX + ix * tileW < size.X; ix++)
+		{
+			bool flipX = mirrorRepeat && (ix & 1) != 0;
+			float x = originX + ix * tileW;
+
+			for (int iy = firstY; originY + iy * tileH < size.Y; iy++)
+			{
+				bool flipY = repeatY && (iy & 1) != 0;
+				float y = originY + iy * tileH;
+
+				_backdropCanvas.DrawSetTransform(
+					new Vector2(flipX ? x + tileW : x, flipY ? y + tileH : y),
+					0f,
+					new Vector2(flipX ? -scale : scale, flipY ? -scale : scale));
+				_backdropCanvas.DrawTexture(tex, Vector2.Zero);
+
+				if (!repeatY)
+				{
+					break;
+				}
+			}
+		}
+
+		_backdropCanvas.DrawSetTransform(Vector2.Zero, 0f, Vector2.One);
+	}
+
+	private void DrawFallbackGrid(Vector2 size, Vector2 camPos)
+	{
+		if (_backdropCanvas is null)
+		{
+			return;
+		}
 
 		const float cell = 96f;
 		float offsetX = -Mathf.PosMod(camPos.X * 0.25f, cell);
@@ -2354,6 +2546,7 @@ public partial class LevelGenerator : Node2D
 
 	private void ClearLevel()
 	{
+		_inGoalSafeZone = false;
 		for (int i = 0; i < _portalBindings.Count; i++)
 		{
 			(LevelGoal goal, Action handler) = _portalBindings[i];

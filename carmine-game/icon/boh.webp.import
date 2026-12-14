@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dwevg8mkricd6"
-path="res://.godot/imported/far.png-b2fc3434f1b3c8150512d045c8ef4ec4.ctex"
+uid="uid://b2i33qqvajaho"
+path="res://.godot/imported/boh.webp-173e99717bb6cb649459ca7227b66f6a.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://resources/sprites/backgrounds/03_void_amber/far.png"
-dest_files=["res://.godot/imported/far.png-b2fc3434f1b3c8150512d045c8ef4ec4.ctex"]
+source_file="res://icon/boh.webp"
+dest_files=["res://.godot/imported/boh.webp-173e99717bb6cb649459ca7227b66f6a.ctex"]
 
 [params]
 

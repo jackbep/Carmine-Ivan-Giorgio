@@ -55,13 +55,16 @@ public partial class CharacterBody2d : CharacterBody2D
 	private static readonly StringName ActionSprint = new("sprint");
 
 	private static readonly NodePath VitalityComponentPath = new("VitalityComponent");
-	private static readonly NodePath VisualRootPath = new("VisualRoot");
+	private static readonly NodePath AnimatedSpritePath = new("AnimatedSprite2D");
+	private static readonly NodePath CollisionShapePath = new("CollisionShape2D");
 	private static readonly NodePath ModulateAlphaPath = new("modulate:a");
+	private static readonly StringName AnimIdle = new("idle");
+	private static readonly StringName AnimWalk = new("walk");
+	private static readonly StringName AnimJump = new("jump");
 
 	private VitalityComponent? _vitalityComponent;
 	private Camera2D? _camera;
-	private CanvasItem? _visualNode;
-	private CanvasItem? _visualTransformNode;
+	private AnimatedSprite2D? _sprite;
 	private CollisionShape2D? _collisionShape;
 	private Shape2D? _standingShape;
 	private PhysicsShapeQueryParameters2D? _standUpQuery;
@@ -76,9 +79,6 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private Vector2 _baseCollisionPosition = Vector2.Zero;
 	private Vector2 _baseRectSize = Vector2.Zero;
-	private float _baseCapsuleHeight;
-	private float _baseCapsuleRadius;
-	private float _baseCircleRadius;
 
 	private bool _isDead;
 	private bool _wasOnFloor;
@@ -173,7 +173,7 @@ public partial class CharacterBody2d : CharacterBody2D
 		_camera.LimitTop = -UnconstrainedCameraLimit;
 		_camera.LimitRight = UnconstrainedCameraLimit;
 		_camera.LimitBottom = UnconstrainedCameraLimit;
-		float zoom = Mathf.Max(0.25f, CameraZoom);
+		float zoom = Mathf.Clamp(CarmineGame.Autoload.SettingsManager.Instance?.CameraZoom ?? CameraZoom, 0.4f, 2.0f);
 		_camera.Zoom = new Vector2(zoom, zoom);
 		_camera.MakeCurrent();
 		return _camera;
@@ -376,6 +376,7 @@ public partial class CharacterBody2d : CharacterBody2D
 		MoveAndSlide();
 		_wasOnFloor = onFloor;
 
+		UpdateVisualAnimation(inputX);
 		UpdateVisualSquashAndStretch(dt);
 	}
 
@@ -405,19 +406,7 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private void InitializeCollisionShape()
 	{
-		_collisionShape = GetNodeOrNull<CollisionShape2D>("CollisionShape2D");
-		if (_collisionShape is null)
-		{
-			foreach (Node child in GetChildren())
-			{
-				if (child is CollisionShape2D found)
-				{
-					_collisionShape = found;
-					break;
-				}
-			}
-		}
-
+		_collisionShape = GetNodeOrNull<CollisionShape2D>(CollisionShapePath);
 		if (_collisionShape?.Shape is null)
 		{
 			return;
@@ -433,18 +422,9 @@ public partial class CharacterBody2d : CharacterBody2D
 			Exclude = _excludeRids
 		};
 
-		switch (_collisionShape.Shape)
+		if (_collisionShape.Shape is RectangleShape2D rect)
 		{
-			case RectangleShape2D rect:
-				_baseRectSize = rect.Size;
-				break;
-			case CapsuleShape2D capsule:
-				_baseCapsuleHeight = capsule.Height;
-				_baseCapsuleRadius = capsule.Radius;
-				break;
-			case CircleShape2D circle:
-				_baseCircleRadius = circle.Radius;
-				break;
+			_baseRectSize = rect.Size;
 		}
 	}
 
@@ -458,53 +438,22 @@ public partial class CharacterBody2d : CharacterBody2D
 		_isCrouching = crouch;
 		UpdateCrouchCollision(crouch);
 
-		if (crouch)
-		{
-			_squashStretch = new Vector2(1.16f, CrouchVisualScaleY);
-		}
-		else
-		{
-			_squashStretch = new Vector2(0.90f, 1.08f);
-		}
+		_squashStretch = crouch
+			? new Vector2(1.16f, CrouchVisualScaleY)
+			: new Vector2(0.90f, 1.08f);
 	}
 
 	private void UpdateCrouchCollision(bool crouch)
 	{
-		if (_collisionShape?.Shape is null)
+		if (_collisionShape?.Shape is not RectangleShape2D rect)
 		{
 			return;
 		}
 
-		switch (_collisionShape.Shape)
-		{
-			case RectangleShape2D rect:
-			{
-				float targetHeight = crouch ? _baseRectSize.Y * CrouchHeightMultiplier : _baseRectSize.Y;
-				float offsetY = (_baseRectSize.Y - targetHeight) * 0.5f;
-				rect.Size = new Vector2(_baseRectSize.X, targetHeight);
-				_collisionShape.Position = new Vector2(_baseCollisionPosition.X, _baseCollisionPosition.Y + offsetY);
-				break;
-			}
-			case CapsuleShape2D capsule:
-			{
-				float minCapsuleHeight = _baseCapsuleRadius * 2.0f;
-				float targetHeight = crouch
-					? Mathf.Max(minCapsuleHeight, _baseCapsuleHeight * CrouchHeightMultiplier)
-					: _baseCapsuleHeight;
-				float offsetY = (_baseCapsuleHeight - targetHeight) * 0.5f;
-				capsule.Height = targetHeight;
-				_collisionShape.Position = new Vector2(_baseCollisionPosition.X, _baseCollisionPosition.Y + offsetY);
-				break;
-			}
-			case CircleShape2D circle:
-			{
-				float targetRadius = crouch ? _baseCircleRadius * CrouchHeightMultiplier : _baseCircleRadius;
-				float offsetY = _baseCircleRadius - targetRadius;
-				circle.Radius = targetRadius;
-				_collisionShape.Position = new Vector2(_baseCollisionPosition.X, _baseCollisionPosition.Y + offsetY);
-				break;
-			}
-		}
+		float targetHeight = crouch ? _baseRectSize.Y * CrouchHeightMultiplier : _baseRectSize.Y;
+		float offsetY = (_baseRectSize.Y - targetHeight) * 0.5f;
+		rect.Size = new Vector2(_baseRectSize.X, targetHeight);
+		_collisionShape.Position = new Vector2(_baseCollisionPosition.X, _baseCollisionPosition.Y + offsetY);
 	}
 
 	private bool CanStandUp()
@@ -541,124 +490,23 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private void InitializeVisualNodes()
 	{
-		CanvasItem? visualRoot = GetNodeOrNull<CanvasItem>(VisualRootPath);
-		_visualNode = visualRoot is not null
-			? FindPrimaryVisualNode(visualRoot) ?? visualRoot
-			: FindPrimaryVisualNode(this);
-
-		_visualTransformNode = visualRoot ?? _visualNode;
-		if (_visualTransformNode is null)
+		_sprite = GetNodeOrNull<AnimatedSprite2D>(AnimatedSpritePath);
+		if (_sprite is null)
 		{
 			return;
 		}
 
-		_baseVisualModulate = _visualTransformNode.Modulate;
+		_baseVisualModulate = _sprite.Modulate;
+		_baseVisualScale = new Vector2(Mathf.Abs(_sprite.Scale.X), Mathf.Abs(_sprite.Scale.Y));
+		_baseVisualPosition = _sprite.Position;
+		_baseFlipH = _sprite.FlipH;
 
-		if (_visualTransformNode is Control control)
+		Texture2D? frameTex = _sprite.SpriteFrames?.GetFrameTexture(_sprite.Animation, _sprite.Frame);
+		if (frameTex is not null)
 		{
-			control.PivotOffset = new Vector2(control.Size.X * 0.5f, control.Size.Y);
-			_baseVisualScale = new Vector2(Mathf.Abs(control.Scale.X), Mathf.Abs(control.Scale.Y));
-			_baseVisualPosition = control.Position;
+			float factor = _sprite.Centered ? 0.5f : 1.0f;
+			_visualBottomOffset = (factor * frameTex.GetSize().Y - _sprite.Offset.Y) * _baseVisualScale.Y;
 		}
-		else if (_visualTransformNode is Node2D node2D)
-		{
-			_baseVisualScale = new Vector2(Mathf.Abs(node2D.Scale.X), Mathf.Abs(node2D.Scale.Y));
-			_baseVisualPosition = node2D.Position;
-			_visualBottomOffset = ComputeVisualBottomOffset(node2D);
-		}
-
-		_baseFlipH = _visualNode switch
-		{
-			Sprite2D sprite => sprite.FlipH,
-			AnimatedSprite2D animatedSprite => animatedSprite.FlipH,
-			TextureRect textureRect => textureRect.FlipH,
-			_ => false
-		};
-	}
-
-	private CanvasItem? FindPrimaryVisualNode(Node searchRoot)
-	{
-		return FindVisualByType<AnimatedSprite2D>(searchRoot)
-			?? FindVisualByType<Sprite2D>(searchRoot)
-			?? FindVisualByType<ColorRect>(searchRoot)
-			?? FindVisualByType<TextureRect>(searchRoot)
-			?? FindVisualByType<Polygon2D>(searchRoot)
-			?? FindVisualByType<Control>(searchRoot)
-			?? (CanvasItem?)FindFallbackNode2D(searchRoot);
-	}
-
-	private static T? FindVisualByType<T>(Node root) where T : CanvasItem
-	{
-		if (root is T rootMatch)
-		{
-			return rootMatch;
-		}
-
-		foreach (Node child in root.GetChildren())
-		{
-			if (child is T directMatch)
-			{
-				return directMatch;
-			}
-
-			T? nestedMatch = FindVisualByType<T>(child);
-			if (nestedMatch is not null)
-			{
-				return nestedMatch;
-			}
-		}
-
-		return null;
-	}
-
-	private Node2D? FindFallbackNode2D(Node root)
-	{
-		foreach (Node child in root.GetChildren())
-		{
-			if (child is Node2D node2D &&
-				node2D is not CollisionShape2D &&
-				node2D is not CollisionPolygon2D &&
-				node2D is not Camera2D)
-			{
-				return node2D;
-			}
-		}
-
-		return null;
-	}
-
-	private float ComputeVisualBottomOffset(Node2D transformNode)
-	{
-		CanvasItem? target = _visualNode;
-		if (target is Sprite2D sprite && sprite.Texture is not null)
-		{
-			float frameHeight = sprite.RegionEnabled
-				? sprite.RegionRect.Size.Y
-				: sprite.Texture.GetSize().Y / Mathf.Max(1, sprite.Vframes);
-			float factor = sprite.Centered ? 0.5f : 1.0f;
-			float childScaleY = sprite == transformNode ? _baseVisualScale.Y : Mathf.Abs(sprite.Scale.Y) * _baseVisualScale.Y;
-			float childOffsetY = sprite == transformNode ? 0f : sprite.Position.Y * _baseVisualScale.Y;
-			return childOffsetY + (factor * frameHeight - sprite.Offset.Y) * childScaleY;
-		}
-
-		if (target is AnimatedSprite2D animatedSprite && animatedSprite.SpriteFrames is not null)
-		{
-			Texture2D? frameTex = animatedSprite.SpriteFrames.GetFrameTexture(animatedSprite.Animation, animatedSprite.Frame);
-			if (frameTex is not null)
-			{
-				float factor = animatedSprite.Centered ? 0.5f : 1.0f;
-				float childScaleY = animatedSprite == transformNode ? _baseVisualScale.Y : Mathf.Abs(animatedSprite.Scale.Y) * _baseVisualScale.Y;
-				float childOffsetY = animatedSprite == transformNode ? 0f : animatedSprite.Position.Y * _baseVisualScale.Y;
-				return childOffsetY + (factor * frameTex.GetSize().Y - animatedSprite.Offset.Y) * childScaleY;
-			}
-		}
-
-		if (target is Control control && target != transformNode)
-		{
-			return (control.Position.Y + control.Size.Y * Mathf.Abs(control.Scale.Y)) * _baseVisualScale.Y;
-		}
-
-		return 0f;
 	}
 
 	private static bool IsSprintPressed()
@@ -688,9 +536,9 @@ public partial class CharacterBody2d : CharacterBody2D
 			_squashStretch = new Vector2(1.38f, 0.68f);
 		}
 
-		if (_visualTransformNode is not null)
+		if (_sprite is not null)
 		{
-			_visualTransformNode.Modulate = DashTint;
+			_sprite.Modulate = DashTint;
 		}
 
 		ApplyVisualTransform();
@@ -700,9 +548,9 @@ public partial class CharacterBody2d : CharacterBody2D
 	{
 		_isCrouchDashing = false;
 
-		if (_visualTransformNode is not null)
+		if (_sprite is not null)
 		{
-			_visualTransformNode.Modulate = _baseVisualModulate;
+			_sprite.Modulate = _baseVisualModulate;
 		}
 
 		if (_isCrouching && (!onFloor || !wantsCrouch) && CanStandUp())
@@ -714,162 +562,61 @@ public partial class CharacterBody2d : CharacterBody2D
 	private void SpawnDashAfterimage()
 	{
 		Node? parent = GetParent();
-		if (parent is null || _visualNode is null)
+		if (parent is null || _sprite is null)
 		{
 			return;
 		}
 
-		CanvasItem? ghost = CreateAfterimageNode(_visualNode);
-		if (ghost is null)
+		var ghost = new AnimatedSprite2D
 		{
-			return;
-		}
-
-		ghost.ZIndex = ZIndex;
-		ghost.Modulate = new Color(DashTint.R, DashTint.G, DashTint.B, DashAfterimageAlpha);
+			SpriteFrames = _sprite.SpriteFrames,
+			Animation = _sprite.Animation,
+			Frame = _sprite.Frame,
+			FrameProgress = _sprite.FrameProgress,
+			Centered = _sprite.Centered,
+			Offset = _sprite.Offset,
+			FlipH = _sprite.FlipH,
+			FlipV = _sprite.FlipV,
+			TextureFilter = _sprite.TextureFilter,
+			ZIndex = ZIndex,
+			Modulate = new Color(DashTint.R, DashTint.G, DashTint.B, DashAfterimageAlpha)
+		};
 
 		parent.AddChild(ghost);
 		parent.MoveChild(ghost, GetIndex());
-		SyncGhostGlobalTransform(_visualNode, ghost);
+		ghost.GlobalPosition = _sprite.GlobalPosition;
+		ghost.GlobalRotation = _sprite.GlobalRotation;
+		ghost.GlobalScale = _sprite.GlobalScale;
 
 		Tween tween = ghost.CreateTween();
 		tween.TweenProperty(ghost, ModulateAlphaPath, 0.0f, DashAfterimageFadeDuration);
 		tween.TweenCallback(Callable.From(ghost.QueueFree));
 	}
 
-	private CanvasItem? CreateAfterimageNode(CanvasItem source)
+	private void UpdateVisualAnimation(float inputX)
 	{
-		switch (source)
+		if (_sprite?.SpriteFrames is null)
 		{
-			case AnimatedSprite2D animatedSprite:
-				return new AnimatedSprite2D
-				{
-					SpriteFrames = animatedSprite.SpriteFrames,
-					Animation = animatedSprite.Animation,
-					Frame = animatedSprite.Frame,
-					FrameProgress = animatedSprite.FrameProgress,
-					Centered = animatedSprite.Centered,
-					Offset = animatedSprite.Offset,
-					FlipH = animatedSprite.FlipH,
-					FlipV = animatedSprite.FlipV
-				};
-
-			case Sprite2D sprite:
-				return new Sprite2D
-				{
-					Texture = sprite.Texture,
-					Centered = sprite.Centered,
-					Offset = sprite.Offset,
-					FlipH = sprite.FlipH,
-					FlipV = sprite.FlipV,
-					Hframes = sprite.Hframes,
-					Vframes = sprite.Vframes,
-					Frame = sprite.Frame,
-					RegionEnabled = sprite.RegionEnabled,
-					RegionRect = sprite.RegionRect
-				};
-
-			case ColorRect:
-				return new ColorRect
-				{
-					Color = Colors.White
-				};
-
-			case TextureRect textureRect:
-				return new TextureRect
-				{
-					Texture = textureRect.Texture,
-					ExpandMode = textureRect.ExpandMode,
-					StretchMode = textureRect.StretchMode,
-					FlipH = textureRect.FlipH,
-					FlipV = textureRect.FlipV
-				};
-
-			case Polygon2D polygon:
-				return new Polygon2D
-				{
-					Polygon = polygon.Polygon,
-					UV = polygon.UV,
-					Texture = polygon.Texture,
-					Offset = polygon.Offset,
-					Color = Colors.White
-				};
-
-			case Node2D compositeRoot:
-				return CreateCompositeAfterimage(compositeRoot);
-
-			default:
-				return null;
-		}
-	}
-
-	private Node2D CreateCompositeAfterimage(Node2D compositeRoot)
-	{
-		Node2D container = new();
-		foreach (Node child in compositeRoot.GetChildren())
-		{
-			if (child is not CanvasItem childVisual || !childVisual.Visible)
-			{
-				continue;
-			}
-
-			CanvasItem? childGhost = CreateAfterimageNode(childVisual);
-			if (childGhost is null)
-			{
-				continue;
-			}
-
-			if (childVisual is Node2D src2D && childGhost is Node2D dst2D)
-			{
-				dst2D.Position = src2D.Position;
-				dst2D.Rotation = src2D.Rotation;
-				dst2D.Scale = src2D.Scale;
-			}
-			else if (childVisual is Control srcCtrl && childGhost is Control dstCtrl)
-			{
-				dstCtrl.Position = srcCtrl.Position;
-				dstCtrl.Size = srcCtrl.Size;
-				dstCtrl.PivotOffset = srcCtrl.PivotOffset;
-				dstCtrl.Rotation = srcCtrl.Rotation;
-				dstCtrl.Scale = srcCtrl.Scale;
-			}
-
-			container.AddChild(childGhost);
-		}
-
-		return container;
-	}
-
-	private static void SyncGhostGlobalTransform(CanvasItem source, CanvasItem ghost)
-	{
-		if (source is Node2D src2D && ghost is Node2D dst2D)
-		{
-			dst2D.GlobalPosition = src2D.GlobalPosition;
-			dst2D.GlobalRotation = src2D.GlobalRotation;
-			dst2D.GlobalScale = src2D.GlobalScale;
 			return;
 		}
 
-		if (source is Control srcCtrl && ghost is Control dstCtrl)
+		StringName targetAnim;
+		if (!IsOnFloor())
 		{
-			float globalRotation = srcCtrl.GetGlobalTransform().Rotation;
-			if (Mathf.IsZeroApprox(globalRotation))
-			{
-				Rect2 visualRect = srcCtrl.GetGlobalRect().Abs();
-				dstCtrl.Size = visualRect.Size;
-				dstCtrl.GlobalPosition = visualRect.Position;
-			}
-			else
-			{
-				Transform2D parentGlobal = dstCtrl.GetParent() is CanvasItem parentCanvas
-					? parentCanvas.GetGlobalTransform()
-					: Transform2D.Identity;
-				dstCtrl.Size = srcCtrl.Size;
-				dstCtrl.PivotOffset = srcCtrl.PivotOffset;
-				dstCtrl.Scale = srcCtrl.Scale;
-				dstCtrl.Rotation = globalRotation - parentGlobal.Rotation;
-				dstCtrl.GlobalPosition = srcCtrl.GlobalPosition;
-			}
+			targetAnim = AnimJump;
+		}
+		else if (Mathf.Abs(inputX) > 0.01f || Mathf.Abs(Velocity.X) > 10.0f)
+		{
+			targetAnim = AnimWalk;
+		}
+		else
+		{
+			targetAnim = AnimIdle;
+		}
+
+		if (_sprite.SpriteFrames.HasAnimation(targetAnim) && _sprite.Animation != targetAnim)
+		{
+			_sprite.Play(targetAnim);
 		}
 	}
 
@@ -884,45 +631,21 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private void ApplyVisualTransform()
 	{
-		if (_visualTransformNode is null)
+		if (_sprite is null)
 		{
 			return;
 		}
 
 		bool flipFacing = _facingDirection < 0f;
-
-		switch (_visualNode)
-		{
-			case Sprite2D sprite:
-				sprite.FlipH = flipFacing ? !_baseFlipH : _baseFlipH;
-				break;
-			case AnimatedSprite2D animatedSprite:
-				animatedSprite.FlipH = flipFacing ? !_baseFlipH : _baseFlipH;
-				break;
-			case TextureRect textureRect:
-				textureRect.FlipH = flipFacing ? !_baseFlipH : _baseFlipH;
-				break;
-		}
-
-		bool usesFlipH = _visualNode is Sprite2D or AnimatedSprite2D or TextureRect;
-		float scaleXSign = usesFlipH ? 1.0f : _facingDirection;
-		Vector2 finalScale = new(
-			_baseVisualScale.X * _squashStretch.X * scaleXSign,
+		_sprite.FlipH = flipFacing ? !_baseFlipH : _baseFlipH;
+		_sprite.Scale = new Vector2(
+			_baseVisualScale.X * _squashStretch.X,
 			_baseVisualScale.Y * _squashStretch.Y
 		);
-
-		if (_visualTransformNode is Control control)
-		{
-			control.Scale = finalScale;
-		}
-		else if (_visualTransformNode is Node2D node2D)
-		{
-			node2D.Scale = finalScale;
-			node2D.Position = new Vector2(
-				_baseVisualPosition.X,
-				_baseVisualPosition.Y + _visualBottomOffset * (1.0f - _squashStretch.Y)
-			);
-		}
+		_sprite.Position = new Vector2(
+			_baseVisualPosition.X,
+			_baseVisualPosition.Y + _visualBottomOffset * (1.0f - _squashStretch.Y)
+		);
 	}
 
 	private void HandleDeath()
@@ -936,9 +659,9 @@ public partial class CharacterBody2d : CharacterBody2D
 		_dashTimer = 0f;
 		_isCrouchDashing = false;
 		ResetMovementModifiers();
-		if (_visualTransformNode is not null)
+		if (_sprite is not null)
 		{
-			_visualTransformNode.Modulate = _baseVisualModulate;
+			_sprite.Modulate = _baseVisualModulate;
 		}
 
 		Velocity = Vector2.Zero;

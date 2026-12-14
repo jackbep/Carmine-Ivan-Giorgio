@@ -115,3 +115,8 @@
 ## Meccaniche Core
 - **Fonte Vitale (Vitality-as-Time):** L'energia vitale decade costantemente nel tempo e si ricarica tramite kill, schivate perfette, bonus No-Hit (-25% decadimento dopo 6s senza danni) e fine stanza.
 - **Cambio Prospettiva:** La run alterna stanze `SideScroller` e `TopDown` tramite botole, mantenendo persistenti statistiche, inventario e Fonte Vitale nel `RunManager` con RNG deterministici separati (`RoomRng` e `LootRng`) derivati da un `MasterSeed`.
+
+### Sfondi parallax (`LevelGenerator`, `resources/sprites/backgrounds/`)
+- Ogni palette/bioma ha una cartella con `sky.png`, `far.png`, `near.png` (480x270, scalati a altezza viewport, filtro Nearest): 01 Obsidian, 02 Graphite, 03 Void, 04 Monolith (stage normali, scelti a caso), 05 Crimson (`DeathRun`), 06 Inverse (`ReverseRun`). Il campo `BackgroundDir` di `MinimalPalette` sceglie la cartella.
+- Disegnati in `DrawMinimalBackdrop` (CanvasLayer -10), scroll `SkyScroll`/`FarScroll`/`NearScroll` (0.05/0.3/0.6). `sky` si ripete a specchio (non e' seamless), `far`/`near` si ripetono in X.
+- `VerticalTower`: solo `sky`, scroll verticale (`TowerSkyScroll`, ripetuto a specchio in Y).

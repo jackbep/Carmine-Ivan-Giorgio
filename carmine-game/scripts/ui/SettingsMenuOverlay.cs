@@ -23,6 +23,8 @@ public partial class SettingsMenuOverlay : CanvasLayer
 	private Button? _resDownButton;
 	private Button? _resUpButton;
 	private Button? _resumeButton;
+	private HSlider? _fovSlider;
+	private Label? _fovValueLabel;
 	private Label? _resolutionValueLabel;
 	private Label? _resolutionHintLabel;
 	private bool _wasPausedBeforeOpen;
@@ -68,6 +70,11 @@ public partial class SettingsMenuOverlay : CanvasLayer
 		if (_resumeButton is not null && IsInstanceValid(_resumeButton))
 		{
 			_resumeButton.Pressed -= OnResumePressed;
+		}
+
+		if (_fovSlider is not null && IsInstanceValid(_fovSlider))
+		{
+			_fovSlider.ValueChanged -= OnFovSliderChanged;
 		}
 
 		if (Visible && IsInsideTree())
@@ -225,6 +232,42 @@ public partial class SettingsMenuOverlay : CanvasLayer
 		_resolutionHintLabel.AddThemeColorOverride("font_color", MutedTextColor);
 		vbox.AddChild(_resolutionHintLabel);
 
+		// Row 3: FOV / Camera Zoom slider
+		var fovRow = new HBoxContainer();
+		fovRow.AddThemeConstantOverride("separation", 10);
+		vbox.AddChild(fovRow);
+
+		var fovTitle = new Label
+		{
+			Text = "FOV / Zoom",
+			CustomMinimumSize = new Vector2(115f, 0f),
+			VerticalAlignment = VerticalAlignment.Center
+		};
+		fovTitle.AddThemeFontSizeOverride("font_size", 14);
+		fovTitle.AddThemeColorOverride("font_color", TextColor);
+		fovRow.AddChild(fovTitle);
+
+		_fovSlider = new HSlider
+		{
+			MinValue = SettingsManager.MinCameraZoom,
+			MaxValue = SettingsManager.MaxCameraZoom,
+			Step = 0.05,
+			SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+			CustomMinimumSize = new Vector2(140f, 24f)
+		};
+		_fovSlider.ValueChanged += OnFovSliderChanged;
+		fovRow.AddChild(_fovSlider);
+
+		_fovValueLabel = new Label
+		{
+			CustomMinimumSize = new Vector2(52f, 0f),
+			HorizontalAlignment = HorizontalAlignment.Right,
+			VerticalAlignment = VerticalAlignment.Center
+		};
+		_fovValueLabel.AddThemeFontSizeOverride("font_size", 14);
+		_fovValueLabel.AddThemeColorOverride("font_color", AccentColor);
+		fovRow.AddChild(_fovValueLabel);
+
 		_resumeButton = CreateStyledButton("Riprendi (ESC)", new Vector2(190f, 38f));
 		_resumeButton.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
 		_resumeButton.Pressed += OnResumePressed;
@@ -266,11 +309,22 @@ public partial class SettingsMenuOverlay : CanvasLayer
 				? "Preset salvato: si applica in modalità Finestra"
 				: "Finestra centrata automaticamente sul monitor attivo";
 		}
+
+		if (_fovSlider is not null)
+		{
+			_fovSlider.SetValueNoSignal(mgr.CameraZoom);
+		}
+
+		if (_fovValueLabel is not null)
+		{
+			_fovValueLabel.Text = $"{mgr.CameraZoom:0.00}x";
+		}
 	}
 
 	private void OnFullscreenPressed() => SettingsManager.Instance?.ToggleFullscreen();
 	private void OnResolutionDownPressed() => SettingsManager.Instance?.DecreaseResolution();
 	private void OnResolutionUpPressed() => SettingsManager.Instance?.IncreaseResolution();
+	private void OnFovSliderChanged(double value) => SettingsManager.Instance?.SetCameraZoom((float)value);
 	private void OnResumePressed() => CloseMenu();
 
 	private static StyleBoxFlat CreatePanelStyle()

@@ -5,11 +5,10 @@ offset_left = 12.0
 offset_top = 10.0
 offset_right = 274.0
 offset_bottom = 34.0
-step = 0.01
 value = 100.0
 show_percentage = false
 
-[node name="PercentLabel" type="Label" parent="."]
+[node name="PercentLabel" type="Label" parent="." unique_id=1108041093]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0

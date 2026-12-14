@@ -16,7 +16,11 @@ public partial class SettingsManager : Node
 	private const string KeyResolutionIndex = "resolution_index";
 	private const string KeyResolutionWidth = "resolution_width";
 	private const string KeyResolutionHeight = "resolution_height";
+	private const string KeyCameraZoom = "camera_zoom";
 	private const int DefaultResolutionIndex = 3; // 1920x1080
+	public const float DefaultCameraZoom = 1.0f;
+	public const float MinCameraZoom = 0.5f;
+	public const float MaxCameraZoom = 1.8f;
 
 	private static readonly Vector2I[] ResolutionPresets =
 	{
@@ -34,6 +38,7 @@ public partial class SettingsManager : Node
 
 	public bool IsFullscreen { get; private set; }
 	public int ResolutionIndex { get; private set; } = DefaultResolutionIndex;
+	public float CameraZoom { get; private set; } = DefaultCameraZoom;
 	public Vector2I CurrentResolution => ResolutionPresets[ResolutionIndex];
 	public int PresetCount => ResolutionPresets.Length;
 	public bool CanDecreaseResolution => ResolutionIndex > 0;
@@ -119,6 +124,34 @@ public partial class SettingsManager : Node
 		OnSettingsChanged?.Invoke();
 	}
 
+	public void SetCameraZoom(float zoom)
+	{
+		float clamped = MathF.Round(Mathf.Clamp(zoom, MinCameraZoom, MaxCameraZoom), 2);
+		if (Mathf.IsEqualApprox(CameraZoom, clamped))
+		{
+			return;
+		}
+
+		CameraZoom = clamped;
+		ApplyCameraZoom();
+		SaveSettings();
+		OnSettingsChanged?.Invoke();
+	}
+
+	public void ApplyCameraZoom()
+	{
+		if (!IsInsideTree())
+		{
+			return;
+		}
+
+		Camera2D? cam = GetViewport()?.GetCamera2D();
+		if (cam is not null && IsInstanceValid(cam))
+		{
+			cam.Zoom = new Vector2(CameraZoom, CameraZoom);
+		}
+	}
+
 	public void LoadSettings()
 	{
 		var config = new ConfigFile();
@@ -135,14 +168,19 @@ public partial class SettingsManager : Node
 			ResolutionIndex = matchedIndex >= 0
 				? matchedIndex
 				: Mathf.Clamp(savedIndex, 0, ResolutionPresets.Length - 1);
+
+			float savedZoom = (float)config.GetValue(VideoSection, KeyCameraZoom, DefaultCameraZoom);
+			CameraZoom = MathF.Round(Mathf.Clamp(savedZoom, MinCameraZoom, MaxCameraZoom), 2);
 		}
 		else
 		{
 			IsFullscreen = false;
 			ResolutionIndex = DefaultResolutionIndex;
+			CameraZoom = DefaultCameraZoom;
 		}
 
 		ApplyVideoSettings();
+		ApplyCameraZoom();
 		OnSettingsChanged?.Invoke();
 	}
 
@@ -153,6 +191,7 @@ public partial class SettingsManager : Node
 		config.SetValue(VideoSection, KeyResolutionIndex, ResolutionIndex);
 		config.SetValue(VideoSection, KeyResolutionWidth, CurrentResolution.X);
 		config.SetValue(VideoSection, KeyResolutionHeight, CurrentResolution.Y);
+		config.SetValue(VideoSection, KeyCameraZoom, CameraZoom);
 
 		Error err = config.Save(SettingsPath);
 		if (err != Error.Ok)
