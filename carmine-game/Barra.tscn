@@ -1,5 +1,8 @@
 [gd_scene format=3 uid="uid://bugnqkoqfyn66"]
 
+[ext_resource type="Script" uid="uid://m84qh6reqmpi" path="res://scripts/VitalityBar.cs" id="1_m84qh"]
+
 [node name="ProgressBar" type="ProgressBar" unique_id=981289017]
 offset_right = 262.0
 offset_bottom = 27.0
+script = ExtResource("1_m84qh")

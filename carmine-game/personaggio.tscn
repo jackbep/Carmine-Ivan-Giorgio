@@ -1,22 +1,27 @@
 [gd_scene format=3 uid="uid://cmvhlf8i66l7m"]
 
 [ext_resource type="Script" uid="uid://de8onk8j3mdlw" path="res://CharacterBody2d.cs" id="1_ix5a4"]
+[ext_resource type="Script" uid="uid://nj0dmael622g" path="res://components/StatSheet.cs" id="2_gi1qp"]
+[ext_resource type="Script" uid="uid://cbky60bbtppfm" path="res://components/VitalityComponent.cs" id="3_8x3ck"]
+
+[sub_resource type="PlaceholderTexture2D" id="PlaceholderTexture2D_vw70m"]
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_epypp"]
 size = Vector2(16, 58)
 
-[node name="CharacterBody2D" type="CharacterBody2D" unique_id=571952492]
+[node name="Player" type="CharacterBody2D" unique_id=571952492 groups=["player"]]
 script = ExtResource("1_ix5a4")
 
 [node name="Sprite2D" type="Sprite2D" parent="." unique_id=663768398]
-
-[node name="ColorRect" type="ColorRect" parent="." unique_id=1829668207]
-offset_left = 188.0
-offset_top = 158.0
-offset_right = 204.0
-offset_bottom = 216.0
+scale = Vector2(16, 58)
+texture = SubResource("PlaceholderTexture2D_vw70m")
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1702540548]
-visible = false
-position = Vector2(196, 187)
 shape = SubResource("RectangleShape2D_epypp")
+
+[node name="StatSheet" type="Node" parent="." unique_id=224769687]
+script = ExtResource("2_gi1qp")
+
+[node name="VitalityComponent" type="Node" parent="." unique_id=1893123285 node_paths=PackedStringArray("StatSheet")]
+script = ExtResource("3_8x3ck")
+StatSheet = NodePath("../StatSheet")

@@ -36,9 +36,14 @@ public partial class VitalityComponent : Node
 
 	public event Action<float, float>? OnVitalityChanged;
 	public event Action? OnVitalityDepleted;
+	public event Action? OnDeath;
+
+	[Signal]
+	public delegate void DiedEventHandler();
 
 	private bool _manualInvulnerable;
 	private float _invulnerabilityTimer;
+	private bool _hasDied;
 
 	public override void _Ready()
 	{
@@ -52,9 +57,25 @@ public partial class VitalityComponent : Node
 
 		if (IsPlayer)
 		{
-			CurrentVitality = RunManager.Instance is not null
-				? Mathf.Clamp(RunManager.Instance.CurrentVitality, 0.0f, maxVitality)
-				: maxVitality;
+			if (RunManager.Instance is not null)
+			{
+				if (RunManager.Instance.CurrentVitality <= 0.0f)
+				{
+					RunManager.Instance.StartNewRun();
+					CurrentVitality = maxVitality;
+				}
+				else
+				{
+					CurrentVitality = Mathf.Clamp(RunManager.Instance.CurrentVitality, 0.0f, maxVitality);
+				}
+
+				RunManager.Instance.CurrentVitality = CurrentVitality;
+				RunManager.Instance.MaxVitality = maxVitality;
+			}
+			else
+			{
+				CurrentVitality = maxVitality;
+			}
 
 			if (EventBus.Instance is not null)
 			{
@@ -68,6 +89,7 @@ public partial class VitalityComponent : Node
 			CurrentVitality = maxVitality;
 		}
 
+		_hasDied = CurrentVitality <= 0.0f;
 		StatSheet.OnStatChanged += HandleStatChanged;
 		EmitSync(maxVitality);
 	}
@@ -112,9 +134,6 @@ public partial class VitalityComponent : Node
 		ModifyVitality(-decayRate * dt);
 	}
 
-	/// <summary>
-	/// Grants temporary invulnerability frames (i-frames) for at least <paramref name="duration"/> seconds.
-	/// </summary>
 	public void StartInvulnerability(float duration)
 	{
 		if (duration > _invulnerabilityTimer)
@@ -123,17 +142,11 @@ public partial class VitalityComponent : Node
 		}
 	}
 
-	/// <summary>
-	/// Toggles persistent manual invulnerability (e.g. cutscenes or room transitions).
-	/// </summary>
 	public void SetManualInvulnerable(bool invulnerable)
 	{
 		_manualInvulnerable = invulnerable;
 	}
 
-	/// <summary>
-	/// Adjusts current vitality, clamps within [0, MaxVitality], and synchronizes listeners.
-	/// </summary>
 	public void ModifyVitality(float amount)
 	{
 		if (StatSheet is null)
@@ -153,9 +166,12 @@ public partial class VitalityComponent : Node
 
 		EmitSync(maxVitality);
 
-		if (previous > 0.0f && CurrentVitality <= 0.0f)
+		if (!_hasDied && previous > 0.0f && CurrentVitality <= 0.0f)
 		{
+			_hasDied = true;
 			OnVitalityDepleted?.Invoke();
+			OnDeath?.Invoke();
+			EmitSignal(SignalName.Died);
 			if (IsPlayer)
 			{
 				EventBus.Instance?.EmitVitalityDepleted();
@@ -163,9 +179,6 @@ public partial class VitalityComponent : Node
 		}
 	}
 
-	/// <summary>
-	/// Applies damage unless invulnerable or already depleted, resetting the No-Hit streak.
-	/// </summary>
 	public void TakeDamage(float amount, Node2D? source = null)
 	{
 		if (amount <= 0.0f || IsInvulnerable || CurrentVitality <= 0.0f)
