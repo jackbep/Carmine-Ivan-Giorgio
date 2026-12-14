@@ -3,6 +3,21 @@ gioco carmine ivan giorgio daje
 
 per provare il gioco con la generazione dei livelli casuali, non aprite la cartella carmine-game, ma ProvatemiAggiornato
 
+#RECENSIONI
+
+<b> Questo gioco è veramente fantastico, potrebbe piacervi a voi</b>
+~SakaiStrand
+<br>
+<b> Veramente imperdibile, dovevo spenderli qui 25$</b>
+~Clavicular
+<br>
+<b> Vi prego giocatelo, va oltre ciò che l'essere umano riesca a comprendere
+~Ivan, Giorgio e Carmine
+
+![description](tutorial/review1.jpeg)
+<br>
+![description](tutorial/review2.jpg)
+
 # TUTORIAL
 
 ## Appena aprite Godot, cliccate "Importa", scegliete la directory dove è stato clonato il file, come nella seconda foto
