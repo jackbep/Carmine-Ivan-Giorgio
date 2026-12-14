@@ -15,8 +15,8 @@ public partial class CharacterBody2d : CharacterBody2D
 	[ExportCategory("Accovacciata (Crouch)")]
 	[Export(PropertyHint.Range, "0.35,0.85,0.05")] public float CrouchHeightMultiplier = 0.55f;
 	[Export(PropertyHint.Range, "0.35,0.90,0.05")] public float CrouchVisualScaleY = 0.58f;
-	[Export] public float CrouchDashSpeed = 860.0f;
-	[Export] public float CrouchDashDuration = 0.20f;
+	[Export] public float CrouchDashSpeed = 580.0f;
+	[Export] public float CrouchDashDuration = 0.16f;
 
 	[ExportCategory("Salto Reattivo")]
 	[Export] public float JumpVelocity = -560.0f;
@@ -27,9 +27,12 @@ public partial class CharacterBody2d : CharacterBody2D
 	[Export] public float JumpBufferTime = 0.12f;
 
 	[ExportCategory("Dash ed Effetti")]
-	[Export] public float DashSpeed = 920.0f;
-	[Export] public float DashDuration = 0.15f;
-	[Export] public float DashCooldown = 0.40f;
+	[Export] public float DashSpeed = 620.0f;
+	[Export] public float DashDuration = 0.12f;
+	[Export] public float DashCooldown = 1.00f;
+	[Export(PropertyHint.Layers2DPhysics)] public uint DashObstacleCollisionMask = 2;
+	[Export(PropertyHint.Layers2DPhysics)] public uint DashPlayerCollisionLayer = 1;
+	[Export] public float PostDashInvulnerabilityGrace = 0.12f;
 	[Export] public Color DashTint = new(0.45f, 0.85f, 1.0f, 1.0f);
 	[Export] public float DashAfterimageInterval = 0.025f;
 	[Export] public float DashAfterimageFadeDuration = 0.18f;
@@ -52,7 +55,6 @@ public partial class CharacterBody2d : CharacterBody2D
 	private static readonly StringName ActionCrouch = new("crouch");
 	private static readonly StringName ActionJump = new("jump");
 	private static readonly StringName ActionDash = new("dash");
-	private static readonly StringName ActionSprint = new("sprint");
 
 	private static readonly NodePath VitalityComponentPath = new("VitalityComponent");
 	private static readonly NodePath AnimatedSpritePath = new("AnimatedSprite2D");
@@ -79,6 +81,8 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private Vector2 _baseCollisionPosition = Vector2.Zero;
 	private Vector2 _baseRectSize = Vector2.Zero;
+	private uint _baseCollisionLayer;
+	private uint _baseCollisionMask;
 
 	private bool _isDead;
 	private bool _wasOnFloor;
@@ -92,6 +96,7 @@ public partial class CharacterBody2d : CharacterBody2D
 	private float _jumpBufferTimer;
 	private float _dashTimer;
 	private float _dashCooldownTimer;
+	private float _postDashGraceTimer;
 	private float _ghostSpawnTimer;
 
 	// Modificatori delle piattaforme speciali (Slow, Ice, SpeedBoost)
@@ -102,10 +107,15 @@ public partial class CharacterBody2d : CharacterBody2D
 	private float _speedBoostTimer;
 
 	public bool IsCrouching => _isCrouching;
+	public bool IsDashing => _dashTimer > 0f;
+	public bool IsInvulnerable => _dashTimer > 0f || _postDashGraceTimer > 0f;
 	public Vector2 CollisionCenterOffset => _baseCollisionPosition;
 
 	public override void _Ready()
 	{
+		_baseCollisionLayer = CollisionLayer;
+		_baseCollisionMask = CollisionMask;
+
 		_vitalityComponent = GetNodeOrNull<VitalityComponent>(VitalityComponentPath);
 		if (_vitalityComponent is not null && IsInstanceValid(_vitalityComponent))
 		{
@@ -239,6 +249,17 @@ public partial class CharacterBody2d : CharacterBody2D
 		UpdatePlatformModifiers(dt, onFloor);
 
 		_dashCooldownTimer = Mathf.Max(0f, _dashCooldownTimer - dt);
+
+		if (_postDashGraceTimer > 0f)
+		{
+			_postDashGraceTimer -= dt;
+			if (_postDashGraceTimer <= 0f && _dashTimer <= 0f)
+			{
+				_postDashGraceTimer = 0f;
+				SetDashInvulnerability(false);
+			}
+		}
+
 		_coyoteTimer = onFloor ? CoyoteTime : Mathf.Max(0f, _coyoteTimer - dt);
 		_jumpBufferTimer = Input.IsActionJustPressed(ActionJump)
 			? JumpBufferTime
@@ -337,10 +358,8 @@ public partial class CharacterBody2d : CharacterBody2D
 				velocity.Y *= JumpCutMultiplier;
 			}
 
-			bool isSprinting = !_isCrouching && IsSprintPressed();
-			float baseSpeed = _isCrouching
-				? CrouchSpeed
-				: (isSprinting ? SprintSpeed : WalkSpeed);
+			// Sprint sempre attivo quando non è accovacciato
+			float baseSpeed = _isCrouching ? CrouchSpeed : SprintSpeed;
 
 			float targetSpeed = baseSpeed * _surfaceSpeedMultiplier * _speedBoostMultiplier;
 			float accel = onFloor
@@ -473,7 +492,7 @@ public partial class CharacterBody2d : CharacterBody2D
 		checkTransform.Origin = ToGlobal(_baseCollisionPosition + new Vector2(0f, -1.5f));
 
 		_standUpQuery.Transform = checkTransform;
-		_standUpQuery.CollisionMask = CollisionMask;
+		_standUpQuery.CollisionMask = _baseCollisionMask;
 
 		return spaceState.IntersectShape(_standUpQuery, 1).Count == 0;
 	}
@@ -509,22 +528,15 @@ public partial class CharacterBody2d : CharacterBody2D
 		}
 	}
 
-	private static bool IsSprintPressed()
-	{
-		if (InputMap.HasAction(ActionSprint))
-		{
-			return Input.IsActionPressed(ActionSprint);
-		}
-
-		return Input.IsKeyPressed(Key.Shift);
-	}
-
 	private void StartDash(bool asCrouchDash)
 	{
 		_isCrouchDashing = asCrouchDash;
 		_dashTimer = asCrouchDash ? CrouchDashDuration : DashDuration;
 		_dashCooldownTimer = DashCooldown;
+		_postDashGraceTimer = 0f;
 		_ghostSpawnTimer = 0f;
+
+		SetDashInvulnerability(true);
 
 		if (asCrouchDash)
 		{
@@ -547,6 +559,12 @@ public partial class CharacterBody2d : CharacterBody2D
 	private void EndDash(bool onFloor, bool wantsCrouch)
 	{
 		_isCrouchDashing = false;
+		_postDashGraceTimer = PostDashInvulnerabilityGrace;
+
+		if (_postDashGraceTimer <= 0f)
+		{
+			SetDashInvulnerability(false);
+		}
 
 		if (_sprite is not null)
 		{
@@ -556,6 +574,29 @@ public partial class CharacterBody2d : CharacterBody2D
 		if (_isCrouching && (!onFloor || !wantsCrouch) && CanStandUp())
 		{
 			SetCrouching(false);
+		}
+	}
+
+	private void SetDashInvulnerability(bool active)
+	{
+		if (active)
+		{
+			CollisionMask = _baseCollisionMask & ~DashObstacleCollisionMask;
+			CollisionLayer = _baseCollisionLayer & ~DashPlayerCollisionLayer;
+		}
+		else
+		{
+			CollisionMask = _baseCollisionMask;
+			CollisionLayer = _baseCollisionLayer;
+		}
+
+		if (_vitalityComponent is not null && IsInstanceValid(_vitalityComponent))
+		{
+			_vitalityComponent.SetManualInvulnerable(active);
+			if (active)
+			{
+				_vitalityComponent.StartInvulnerability(Mathf.Max(DashDuration, CrouchDashDuration) + PostDashInvulnerabilityGrace);
+			}
 		}
 	}
 
@@ -650,14 +691,16 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private void HandleDeath()
 	{
-		if (_isDead)
+		if (_isDead || IsInvulnerable)
 		{
 			return;
 		}
 
 		_isDead = true;
 		_dashTimer = 0f;
+		_postDashGraceTimer = 0f;
 		_isCrouchDashing = false;
+		SetDashInvulnerability(false);
 		ResetMovementModifiers();
 		if (_sprite is not null)
 		{

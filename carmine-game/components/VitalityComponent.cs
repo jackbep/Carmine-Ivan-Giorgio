@@ -32,7 +32,10 @@ public partial class VitalityComponent : Node
 	public bool IsDecayPaused { get; set; }
 	public float NoHitTimer { get; private set; }
 	public float RemainingInvulnerability => _invulnerabilityTimer;
-	public bool IsInvulnerable => _manualInvulnerable || _invulnerabilityTimer > 0.0f;
+	public bool IsInvulnerable =>
+		_manualInvulnerable ||
+		_invulnerabilityTimer > 0.0f ||
+		(GetParent() is CharacterBody2d player && player.IsInvulnerable);
 	public bool IsNoHitBonusActive => NoHitTimer >= NoHitThreshold;
 
 	public event Action<float, float>? OnVitalityChanged;

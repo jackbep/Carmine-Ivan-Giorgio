@@ -7,15 +7,18 @@ using Godot;
 namespace CarmineGame.Levels;
 
 /// <summary>
-/// Procedural minimalist stage generator supporting forward (<see cref="StageMode.StandardMultiPath"/>),
-/// reverse right-to-left (<see cref="StageMode.ReverseRun"/>), one-life (<see cref="StageMode.DeathRun"/>),
-/// and wrap-around climbing (<see cref="StageMode.VerticalTower"/>) stages.
-/// Designed for zero heap allocations inside <see cref="_Process"/> and <see cref="_PhysicsProcess"/>
-/// and full signal/node cleanup on stage transitions.
+/// Generatore procedurale minimalista di livelli che supporta quattro modalità:
+/// - StandardMultiPath: percorso classico sinistra -> destra con bivi e checkpoint.
+/// - ReverseRun: percorso inverso destra -> sinistra (contromano).
+/// - DeathRun: corsa a vita singola senza checkpoint (cadere = morte istantanea).
+/// - VerticalTower: scalata verticale stile Doodle Jump con bordi laterali collegati.
+/// Ottimizzato per evitare allocazioni in heap dentro _Process e _PhysicsProcess
+/// e per ripulire correttamente nodi e segnali al cambio di livello.
 /// </summary>
 [GlobalClass]
 public partial class LevelGenerator : Node2D
 {
+	// Modalità di gioco selezionabili tramite i portali di fine livello o tasti debug (F9-F12)
 	public enum StageMode
 	{
 		StandardMultiPath,
@@ -24,6 +27,7 @@ public partial class LevelGenerator : Node2D
 		VerticalTower
 	}
 
+	// Definisce i colori tematici e la cartella dello sfondo parallasse per ogni bioma/livello
 	private readonly record struct MinimalPalette(
 		string Name,
 		Color Background,
@@ -34,6 +38,7 @@ public partial class LevelGenerator : Node2D
 		Color Hazard,
 		string BackgroundDir);
 
+	// Dati descrittivi di ciascun portale di uscita verso il livello successivo
 	private readonly record struct PortalSpec(
 		StageMode Mode,
 		string Title,
@@ -41,6 +46,7 @@ public partial class LevelGenerator : Node2D
 		Color Color,
 		Vector2 LocalSurfacePos);
 
+	// Zona sicura su una piattaforma dove il giocatore aggiorna il proprio punto di respawn
 	private struct Checkpoint
 	{
 		public float Left;
@@ -49,6 +55,7 @@ public partial class LevelGenerator : Node2D
 		public Vector2 Respawn;
 	}
 
+	// Dati di runtime per le piattaforme mobili oscillanti (sinusoidali)
 	private sealed class MovingPlatformData
 	{
 		public AnimatableBody2D Body = null!;
@@ -58,6 +65,7 @@ public partial class LevelGenerator : Node2D
 		public float Phase;
 	}
 
+	// Dati di runtime per le piattaforme intermittenti che appaiono e scompaiono a ciclo
 	private sealed class BlinkPlatformData
 	{
 		public StaticBody2D Body = null!;
@@ -69,6 +77,7 @@ public partial class LevelGenerator : Node2D
 		public bool Warning;
 	}
 
+	// Dati di runtime per le piattaforme fragili che tremano e crollano dopo il passaggio del player
 	private sealed class CrumblePlatformData
 	{
 		public StaticBody2D Body = null!;
@@ -76,10 +85,11 @@ public partial class LevelGenerator : Node2D
 		public Area2D Sensor = null!;
 		public Vector2 Origin;
 		public bool PlayerInside;
-		public int State; // 0 = idle, 1 = shaking, 2 = gone
+		public int State; // 0 = intatta, 1 = tremolio prima del crollo, 2 = crollata in rigenerazione
 		public float Timer;
 	}
 
+	// Dati di runtime per i trampolini elastici (usati soprattutto nella Torre Verticale)
 	private sealed class SpringPadData
 	{
 		public Area2D Area = null!;
@@ -89,13 +99,15 @@ public partial class LevelGenerator : Node2D
 		public float Compress;
 	}
 
+	// Dati di runtime per le superfici speciali che alterano attrito o velocità del player
 	private sealed class SurfacePlatformData
 	{
 		public Area2D Sensor = null!;
 		public bool PlayerInside;
-		public int SurfaceType; // 1 = Ice, 2 = SpeedBoost, 3 = Slow
+		public int SurfaceType; // 1 = Ghiaccio (scivoloso), 2 = Boost velocità, 3 = Fango/Rallentamento
 	}
 
+	// Dati di runtime per i laser pulsanti (spento -> preavviso -> attivo letale)
 	private sealed class LaserHazard
 	{
 		public Area2D Area = null!;
@@ -106,9 +118,10 @@ public partial class LevelGenerator : Node2D
 		public float OffRatio;
 		public float WarnRatio;
 		public float StateProgress;
-		public int State; // 0 = off, 1 = warn, 2 = active
+		public int State; // 0 = spento, 1 = preavviso, 2 = attivo
 	}
 
+	// Dati di runtime per le seghe circolari scorrevoli su binario
 	private sealed class TrackSawHazard
 	{
 		public Area2D Area = null!;
@@ -121,6 +134,7 @@ public partial class LevelGenerator : Node2D
 		public float SpinAngle;
 	}
 
+	// Dati di runtime per le punte retrattili a tempo
 	private sealed class SpikeHazard
 	{
 		public Area2D Area = null!;
@@ -129,9 +143,10 @@ public partial class LevelGenerator : Node2D
 		public float Phase;
 		public float CycleDuration;
 		public float StateProgress;
-		public int State; // 0 = hidden, 1 = priming, 2 = extended
+		public int State; // 0 = nascoste, 1 = avviso uscita, 2 = estratte
 	}
 
+	// Dati di runtime per gli anelli di spinta aerea che rilanciano il player attraverso i salti lunghi
 	private sealed class BoostRing
 	{
 		public Area2D Area = null!;
@@ -141,6 +156,7 @@ public partial class LevelGenerator : Node2D
 		public float PulsePhase;
 	}
 
+	// Dati di runtime per le barriere basse sotto cui scivolare/accovacciarsi per ottenere tempo bonus
 	private sealed class CrouchGateData
 	{
 		public StaticBody2D Body = null!;
@@ -149,6 +165,7 @@ public partial class LevelGenerator : Node2D
 		public bool BonusClaimed;
 	}
 
+	// Generatore pseudo-casuale deterministico basato su seed per riprodurre livelli identici a parità di seed
 	private struct Xorshift64
 	{
 		private ulong _state;
@@ -183,6 +200,7 @@ public partial class LevelGenerator : Node2D
 		}
 	}
 
+	// Palette cromatiche disponibili per la generazione dei livelli standard e torre
 	private static readonly MinimalPalette[] Palettes =
 	{
 		new("OBSIDIAN // CYAN", new Color("#0a0b0e"), new Color(1f, 1f, 1f, 0.032f), new Color("#141720"), new Color("#262b3b"), new Color("#38f2ff"), new Color("#ff3b5c"), "01_obsidian_cyan"),
@@ -191,6 +209,7 @@ public partial class LevelGenerator : Node2D
 		new("MONOLITH // VIOLET", new Color("#0c0a0f"), new Color(1f, 1f, 1f, 0.032f), new Color("#181421"), new Color("#2d253d"), new Color("#b88cff"), new Color("#ff3b5c"), "04_monolith_violet"),
 	};
 
+	// Costanti cromatiche per portali, barriere crouch e stati di allerta delle piattaforme
 	private static readonly Color PortalColorForward = new("#38f2ff");
 	private static readonly Color PortalColorReverse = new("#b88cff");
 	private static readonly Color PortalColorDeathRun = new("#ff3b5c");
@@ -204,6 +223,7 @@ public partial class LevelGenerator : Node2D
 	private static readonly NodePath VitalityChildPath = new("VitalityComponent");
 	private static readonly StringName SetupPatrolMethod = new("SetupPatrolBounds");
 
+	// Costanti fisiche e dimensionali per la costruzione del mondo di gioco
 	private const uint WorldLayer = 1u;
 	private const uint PlayerSensorMask = 1u | 2u;
 	private const float PlatformThickness = 14f;
@@ -211,6 +231,8 @@ public partial class LevelGenerator : Node2D
 	private const float CrouchGateClearance = 36f;
 	private const int UnconstrainedCameraLimit = 10_000_000;
 	private const string BackgroundRoot = "res://resources/sprites/backgrounds";
+
+	// --- Parametri configurabili dall'Inspector di Godot ---
 
 	[ExportGroup("Riferimenti")]
 	[Export] public CharacterBody2D? Player { get; set; }
@@ -243,11 +265,11 @@ public partial class LevelGenerator : Node2D
 	[Export] public bool ShowHud = true;
 
 	[ExportGroup("Sfondo Parallax")]
-	/// <summary>Scroll factor of sky.png (0 = fixed on screen, 1 = moves with the world).</summary>
+	/// <summary>Fattore di scorrimento di sky.png (0 = fisso su schermo, 1 = si muove col mondo).</summary>
 	[Export(PropertyHint.Range, "0.0,1.0,0.01")] public float SkyScroll = 0.05f;
 	[Export(PropertyHint.Range, "0.0,1.0,0.01")] public float FarScroll = 0.3f;
 	[Export(PropertyHint.Range, "0.0,1.0,0.01")] public float NearScroll = 0.6f;
-	/// <summary>Vertical scroll factor of sky.png in the VerticalTower stage (only the sky is used there).</summary>
+	/// <summary>Fattore di scorrimento verticale di sky.png nella Torre Verticale.</summary>
 	[Export(PropertyHint.Range, "0.0,1.0,0.01")] public float TowerSkyScroll = 0.15f;
 
 	[ExportGroup("Camera & Debug")]
@@ -255,10 +277,13 @@ public partial class LevelGenerator : Node2D
 	[Export] public long DebugSeed;
 	[Export] public bool DebugHotkeys = true;
 
+	// --- Stato interno del generatore ---
+
 	private StageMode _currentMode = StageMode.StandardMultiPath;
 	private StageMode _nextRequestedMode = StageMode.StandardMultiPath;
 	private MinimalPalette _palette;
 
+	// Contenitore principale degli elementi del livello corrente e riferimenti grafici/UI
 	private Node2D? _container;
 	private Node2D? _backdropCanvas;
 	private Texture2D? _bgSky;
@@ -266,6 +291,7 @@ public partial class LevelGenerator : Node2D
 	private Texture2D? _bgNear;
 	private Camera2D? _camera;
 
+	// Elementi dell'interfaccia HUD e schermata di Game Over
 	private Label? _hudModeLabel;
 	private Label? _hudTimerLabel;
 	private Label? _hudRuleLabel;
@@ -276,10 +302,12 @@ public partial class LevelGenerator : Node2D
 	private Label? _gameOverStatsLabel;
 	private Button? _retryButton;
 
+	// Liste per tracciare sottoscrizioni ai segnali ed evitare memory leak al cambio livello
 	private readonly List<(LevelGoal Goal, Action Handler)> _portalBindings = new();
 	private readonly List<(TimePickup Pickup, Action<float> Handler)> _pickupBindings = new();
 	private readonly List<(Area2D Area, Area2D.BodyEnteredEventHandler Enter, Area2D.BodyExitedEventHandler? Exit)> _sensorBindings = new();
 
+	// Collezioni degli oggetti dinamici aggiornati ogni frame fisico
 	private readonly List<MovingPlatformData> _movingPlatforms = new();
 	private readonly List<BlinkPlatformData> _blinkPlatforms = new();
 	private readonly List<CrumblePlatformData> _crumblePlatforms = new();
@@ -292,6 +320,7 @@ public partial class LevelGenerator : Node2D
 	private readonly Vector2[] _spikeTriangleBuffer = new Vector2[3];
 	private Checkpoint[] _checkpoints = Array.Empty<Checkpoint>();
 
+	// Coordinate globali per respawn, soglia di morte nel vuoto e limiti della torre
 	private Vector2 _respawn;
 	private Vector2 _bodyOffset;
 	private float _halfHeight = 29f;
@@ -301,6 +330,7 @@ public partial class LevelGenerator : Node2D
 	private float _towerHighestGlobalY;
 	private Line2D? _towerAbyssLine;
 
+	// Contatori di partita, timer UI e stati di transizione
 	private int _levelNumber;
 	private ulong _currentSeed;
 	private float _levelElapsed;
@@ -314,6 +344,7 @@ public partial class LevelGenerator : Node2D
 	private bool _transitioningLevel;
 	private bool _inGoalSafeZone;
 
+	// Variabili per l'anticipo visivo della camera (look-ahead) e camera shake
 	private Vector2 _cameraLookOffset;
 	private Vector2 _lastBackdropCamPos = new(float.NaN, float.NaN);
 	private float _cameraShakeTimer;
@@ -323,8 +354,11 @@ public partial class LevelGenerator : Node2D
 	public int LevelNumber => _levelNumber;
 	public StageMode CurrentMode => _currentMode;
 
+	// --- Ciclo di vita del nodo ---
+
 	public override void _Ready()
 	{
+		// Trova automaticamente Player e VitalityComponent nella scena se non assegnati nell'Inspector
 		ResolveSiblings();
 		ResolvePlayerShape();
 		CreateMinimalBackdropAndHud();
@@ -335,6 +369,7 @@ public partial class LevelGenerator : Node2D
 			EventBus.Instance.OnVitalityDepleted += HandleTimeUp;
 		}
 
+		// Avvia la generazione del primo livello al termine del frame corrente
 		CallDeferred(MethodName.StartLevel);
 	}
 
@@ -377,6 +412,7 @@ public partial class LevelGenerator : Node2D
 			return;
 		}
 
+		// Incrementa il cronometro del livello finché il giocatore non raggiunge la zona sicura dei portali
 		if (!_inGoalSafeZone)
 		{
 			_levelElapsed += dt;
@@ -387,6 +423,7 @@ public partial class LevelGenerator : Node2D
 			_hazardCooldown -= dt;
 		}
 
+		// Gestione scomparsa dei messaggi toast in alto a sinistra
 		if (_toastTimer > 0f)
 		{
 			_toastTimer -= dt;
@@ -396,6 +433,7 @@ public partial class LevelGenerator : Node2D
 			}
 		}
 
+		// Dissolvenza graduale del banner centrale di inizio livello
 		if (_bannerTimer > 0f && _bannerTitleLabel is not null && _bannerSubLabel is not null)
 		{
 			_bannerTimer -= dt;
@@ -417,6 +455,7 @@ public partial class LevelGenerator : Node2D
 
 	public override void _UnhandledKeyInput(InputEvent @event)
 	{
+		// Permette di riavviare rapidamente la partita da tastiera nella schermata di Game Over
 		if (_isGameOver)
 		{
 			if (_gameOverGraceTimer <= 0f && @event is InputEventKey { Pressed: true, Echo: false } key
@@ -429,6 +468,7 @@ public partial class LevelGenerator : Node2D
 			return;
 		}
 
+		// Scorciatoie da tastiera (F9-F12) per testare istantaneamente le 4 modalità di livello
 		if (DebugHotkeys && @event is InputEventKey { Pressed: true, Echo: false } dbg)
 		{
 			switch (dbg.PhysicalKeycode)
@@ -462,6 +502,7 @@ public partial class LevelGenerator : Node2D
 
 		float dt = (float)delta;
 
+		// Aggiorna piattaforme dinamiche e trappole
 		UpdateMovingPlatforms(dt);
 		UpdateBlinkPlatforms(dt);
 		UpdateCrumblePlatforms(dt);
@@ -472,6 +513,7 @@ public partial class LevelGenerator : Node2D
 		UpdateSpikes(dt);
 		UpdateBoostRings(dt);
 
+		// Gestione teletrasporto orizzontale nella torre o salvataggio checkpoint nei livelli orizzontali
 		if (_currentMode == StageMode.VerticalTower)
 		{
 			HandleTowerWrapAndAbyss();
@@ -481,12 +523,16 @@ public partial class LevelGenerator : Node2D
 			UpdateCheckpoint();
 		}
 
+		// Controlla se il personaggio è caduto oltre il limite inferiore del livello
 		if (Player.GlobalPosition.Y + _bodyOffset.Y > _killGlobalY)
 		{
 			HandleVoidFall();
 		}
 	}
 
+	/// <summary>
+	/// Ripulisce lo stage precedente, seleziona palette e seed e costruisce un nuovo livello procedurale.
+	/// </summary>
 	public void StartLevel()
 	{
 		_transitioningLevel = false;
@@ -550,6 +596,7 @@ public partial class LevelGenerator : Node2D
 		_backdropCanvas?.QueueRedraw();
 	}
 
+	// Chiamato quando il player entra in uno dei 4 portali di fine livello
 	private void StartLevelWithMode(StageMode mode)
 	{
 		if (_transitioningLevel || _isGameOver)
@@ -572,29 +619,34 @@ public partial class LevelGenerator : Node2D
 		CallDeferred(MethodName.StartLevel);
 	}
 
-	// ---- Horizontal Stage Builder (Forward, Reverse, DeathRun) ----------------------------------------------
+	// ---- Costruzione Livelli Orizzontali (Standard, ReverseRun, DeathRun) -----------------------------------
 
 	private void BuildHorizontalMultiPathStage(ref Xorshift64 rng, bool isDeathRun, bool isReverse)
 	{
 		var checkpoints = new List<Checkpoint>();
+		// dir = +1 avanza verso destra (SX -> DX), dir = -1 avanza verso sinistra (DX -> SX)
 		float dir = isReverse ? -1f : 1f;
 
+		// Piattaforma iniziale ampia per garantire uno spawn comodo
 		const float startX = 0f;
 		const float startY = 0f;
-		CreateStaticPlatform(startX, startY, 210f, _palette.Accent, false);
+		const float startPlatformWidth = 290f;
+		CreateStaticPlatform(startX, startY, startPlatformWidth, _palette.Accent, false);
 		_respawn = ToGlobal(new Vector2(startX, startY - PlatformThickness * 0.5f));
 		PlacePlayer(_respawn, dir);
 
-		float cursorX = startX + dir * 105f;
+		float cursorX = startX + dir * (startPlatformWidth * 0.5f);
 		float mainY = startY;
 		float minY = startY - 260f;
 		float maxY = startY + 220f;
 
+		// DeathRun ha più segmenti e distanze leggermente maggiori
 		int segments = isDeathRun ? StageSegments + 2 : StageSegments;
 		float gapScale = isDeathRun ? 1.15f : 1.0f;
 
 		for (int i = 0; i < segments; i++)
 		{
+			// Decide se generare un bivio (percorso alto più agile vs percorso basso più ampio con ostacoli)
 			bool allowBranch = !isDeathRun && i >= 1 && i <= segments - 2 && rng.NextFloat() < BranchRouteChance;
 
 			if (allowBranch)
@@ -605,10 +657,11 @@ public partial class LevelGenerator : Node2D
 				float upperY = mainY - rng.Range(95f, 125f);
 				float lowerY = mainY + rng.Range(75f, 110f);
 
+				// --- Ramo Superiore: piattaforme mobili o intermittenti con sfere di tempo bonus ---
 				for (int s = 0; s < branchSteps; s++)
 				{
 					float gap = rng.Range(MinHorizontalGap * 1.15f, MaxHorizontalGap * 1.25f);
-					float width = rng.Range(115f, 175f);
+					float width = rng.Range(165f, 250f);
 					upperY = Mathf.Clamp(upperY + rng.Range(-70f, 65f), minY - 140f, mainY - 45f);
 					float platX = upperX + dir * (gap + width * 0.5f);
 
@@ -637,13 +690,15 @@ public partial class LevelGenerator : Node2D
 					upperX = platX + dir * (width * 0.5f);
 				}
 
+				// --- Ramo Inferiore: piattaforme lunghe con superfici speciali, barriere crouch e trappole ---
 				for (int s = 0; s < branchSteps; s++)
 				{
 					float gap = rng.Range(MinHorizontalGap, MaxHorizontalGap);
-					float width = rng.Range(180f, 260f);
+					float width = rng.Range(250f, 370f);
 					lowerY = Mathf.Clamp(lowerY + rng.Range(-55f, 75f), mainY + 40f, maxY + 140f);
 					float platX = lowerX + dir * (gap + width * 0.5f);
 
+					// 1 = Ghiaccio, 2 = SpeedBoost, 3 = Slow
 					int specialSurface = rng.NextFloat() < 0.28f ? rng.RangeInt(1, 4) : 0;
 					Color topCol = specialSurface switch
 					{
@@ -659,10 +714,11 @@ public partial class LevelGenerator : Node2D
 					lowerX = platX + dir * (width * 0.5f);
 				}
 
+				// Piattaforma hub ampia dove i due rami del bivio si ricongiungono con un checkpoint
 				float furtherEdge = isReverse ? Mathf.Min(upperX, lowerX) : Mathf.Max(upperX, lowerX);
 				cursorX = furtherEdge + dir * rng.Range(130f, 185f);
 
-				const float hubWidth = 220f;
+				const float hubWidth = 300f;
 				float hubX = cursorX + dir * (hubWidth * 0.5f);
 				CreateStaticPlatform(hubX, mainY, hubWidth, _palette.Accent, false);
 				AddCheckpointFromPlatform(checkpoints, hubX, mainY, hubWidth);
@@ -670,8 +726,9 @@ public partial class LevelGenerator : Node2D
 			}
 			else
 			{
+				// --- Segmento Singolo: piattaforma lunga statica, mobile o friabile ---
 				float gap = rng.Range(MinHorizontalGap * gapScale, MaxHorizontalGap * gapScale);
-				float width = rng.Range(150f, 250f);
+				float width = rng.Range(220f, 360f);
 				float deltaY = rng.Range(-MaxStepUpHeight, MaxStepDownHeight);
 				mainY = Mathf.Clamp(mainY + deltaY, minY, maxY);
 				float platX = cursorX + dir * (gap + width * 0.5f);
@@ -693,7 +750,7 @@ public partial class LevelGenerator : Node2D
 				else
 				{
 					CreateStaticPlatform(platX, mainY, width, _palette.Accent, false);
-					if (!isDeathRun && i % 3 == 2 && width >= 170f)
+					if (!isDeathRun && i % 3 == 2 && width >= 240f)
 					{
 						AddCheckpointFromPlatform(checkpoints, platX, mainY, width);
 					}
@@ -707,7 +764,7 @@ public partial class LevelGenerator : Node2D
 			}
 		}
 
-		// Unified 4-portal exit hub guaranteeing all 4 experiences are always reachable in both directions
+		// Hub finale con i 4 portali per scegliere la modalità successiva
 		BuildHorizontalExitPortalHub(cursorX, mainY, dir, ref rng);
 
 		_checkpoints = isDeathRun ? Array.Empty<Checkpoint>() : checkpoints.ToArray();
@@ -716,9 +773,10 @@ public partial class LevelGenerator : Node2D
 		SetupCameraForHorizontalStage();
 	}
 
+	// Crea le 4 piattaforme dei portali di uscita alla fine di uno stage orizzontale
 	private void BuildHorizontalExitPortalHub(float cursorX, float mainY, float dir, ref Xorshift64 rng)
 	{
-		const float portalPlatformWidth = 170f;
+		const float portalPlatformWidth = 220f;
 		const float portalPlatformGap = 65f;
 		const float stepAdvance = portalPlatformWidth + portalPlatformGap;
 
@@ -742,12 +800,14 @@ public partial class LevelGenerator : Node2D
 			SpawnPortalWithLabel(spec);
 		}
 
+		// Crea una zona sicura attorno ai portali che mette in pausa il decadimento della vitalità
 		float lastCenterX = firstCenterX + dir * ((modes.Length - 1) * stepAdvance);
 		float minX = Mathf.Min(firstCenterX, lastCenterX) - portalPlatformWidth * 0.5f - 24f;
 		float maxX = Mathf.Max(firstCenterX, lastCenterX) + portalPlatformWidth * 0.5f + 24f;
 		SpawnGoalSafeZone(new Rect2(minX, mainY - 240f, maxX - minX, 270f));
 	}
 
+	// Restituisce titolo, sottotitolo e colore per ciascuno dei 4 portali
 	private static PortalSpec BuildPortalSpec(StageMode mode, Vector2 localSurfacePos)
 	{
 		return mode switch
@@ -779,7 +839,7 @@ public partial class LevelGenerator : Node2D
 		};
 	}
 
-	// ---- Vertical Tower (Doodle Jump Style) Builder ----------------------------------------------------------
+	// ---- Costruzione Torre Verticale (Stile Doodle Jump) -----------------------------------------------------
 
 	private void BuildVerticalTowerStage(ref Xorshift64 rng)
 	{
@@ -787,6 +847,7 @@ public partial class LevelGenerator : Node2D
 		_towerLeftGlobalX = ToGlobal(new Vector2(-halfW, 0f)).X;
 		_towerRightGlobalX = ToGlobal(new Vector2(halfW, 0f)).X;
 
+		// Pavimento di partenza largo quanto l'intera torre
 		CreateStaticPlatform(0f, 0f, TowerWidth, _palette.Accent, false);
 		_respawn = ToGlobal(new Vector2(0f, -PlatformThickness * 0.5f));
 		_towerHighestGlobalY = _respawn.Y;
@@ -797,6 +858,7 @@ public partial class LevelGenerator : Node2D
 		float prevX = 0f;
 		int stepIndex = 0;
 
+		// Genera gradini verso l'alto fino a raggiungere la cima della torre
 		while (currentY > targetTopY + 110f)
 		{
 			float gapY = rng.Range(TowerMinGapY, TowerMaxGapY);
@@ -809,7 +871,7 @@ public partial class LevelGenerator : Node2D
 			stepIndex++;
 
 			bool isNearSummit = currentY <= targetTopY + 110f;
-			float width = isNearSummit ? rng.Range(150f, 190f) : rng.Range(110f, 165f);
+			float width = isNearSummit ? rng.Range(210f, 265f) : rng.Range(155f, 225f);
 			float minAllowedX = -halfW + width * 0.5f + 18f;
 			float maxAllowedX = halfW - width * 0.5f - 18f;
 			float minReachX = Mathf.Max(minAllowedX, prevX - 210f);
@@ -828,6 +890,7 @@ public partial class LevelGenerator : Node2D
 			}
 			else
 			{
+				// Piattaforma one-way attraversabile dal basso verso l'alto
 				CreateStaticPlatform(x, currentY, width, _palette.Accent, true);
 
 				if (!isNearSummit && rng.NextFloat() < 0.24f)
@@ -840,10 +903,11 @@ public partial class LevelGenerator : Node2D
 				}
 			}
 
+			// Genera spesso una seconda piattaforma sul lato opposto per offrire più appoggi e percorsi
 			bool needSafetyAlt = roll < 0.30f || (stepIndex % 2 == 0 && rng.NextFloat() < 0.78f);
 			if (needSafetyAlt)
 			{
-				float altWidth = rng.Range(100f, 145f);
+				float altWidth = rng.Range(140f, 205f);
 				float altX = x > 0f
 					? rng.Range(-halfW + altWidth * 0.5f + 18f, -35f)
 					: rng.Range(35f, halfW - altWidth * 0.5f - 18f);
@@ -857,7 +921,7 @@ public partial class LevelGenerator : Node2D
 			}
 		}
 
-		// Summit platform is one-way so the player can jump straight up through it and never get stuck underneath
+		// Piattaforma sommitale one-way con i 3 portali di uscita
 		float summitY = targetTopY;
 		CreateStaticPlatform(0f, summitY, TowerWidth, _palette.Accent, true);
 		float portalSurfaceY = summitY - PlatformThickness * 0.5f;
@@ -875,6 +939,7 @@ public partial class LevelGenerator : Node2D
 		SetupCameraForTower(halfW);
 	}
 
+	// Disegna le linee guida laterali della torre e la linea rossa del baratro in basso
 	private void DrawTowerGuides(float halfW, float summitY)
 	{
 		if (_container is null)
@@ -905,6 +970,7 @@ public partial class LevelGenerator : Node2D
 		_container.AddChild(_towerAbyssLine);
 	}
 
+	// Gestisce il teletrasporto da un bordo all'altro della torre e l'innalzamento della soglia di caduta
 	private void HandleTowerWrapAndAbyss()
 	{
 		if (Player is null)
@@ -912,6 +978,7 @@ public partial class LevelGenerator : Node2D
 			return;
 		}
 
+		// Effetto pac-man / Doodle Jump: uscendo da sinistra si rientra da destra e viceversa
 		float bodyCenterX = Player.GlobalPosition.X + _bodyOffset.X;
 		float span = _towerRightGlobalX - _towerLeftGlobalX;
 		if (span > 0f)
@@ -930,6 +997,7 @@ public partial class LevelGenerator : Node2D
 			}
 		}
 
+		// Aggiorna il respawn più alto raggiunto e fa salire la linea del baratro man mano che si scala
 		if (Player.IsOnFloor() && Player.GlobalPosition.Y < _towerHighestGlobalY)
 		{
 			Node? floorCollider = Player.GetLastSlideCollision()?.GetCollider() as Node;
@@ -954,8 +1022,9 @@ public partial class LevelGenerator : Node2D
 		}
 	}
 
-	// ---- Platform & Obstacle Factory ------------------------------------------------------------------------
+	// ---- Factory di Piattaforme, Ostacoli e Oggetti Interattivi ----------------------------------------------
 
+	// Crea una piattaforma statica (piena o one-way) con eventuale sensore per superfici speciali
 	private void CreateStaticPlatform(
 		float x,
 		float y,
@@ -1003,6 +1072,7 @@ public partial class LevelGenerator : Node2D
 		_container.AddChild(body);
 		body.QueueRedraw();
 
+		// Se surfaceType > 0 aggiunge un Area2D sopra la piattaforma per applicare ghiaccio, speed boost o fango
 		if (surfaceType > 0)
 		{
 			var sensor = new Area2D
@@ -1027,6 +1097,7 @@ public partial class LevelGenerator : Node2D
 		}
 	}
 
+	// Crea una piattaforma mobile che oscilla lungo travelOffset con binario guida visivo
 	private void CreateMovingPlatform(
 		float x,
 		float y,
@@ -1085,6 +1156,7 @@ public partial class LevelGenerator : Node2D
 		});
 	}
 
+	// Crea una piattaforma intermittente che lampeggia in giallo prima di diventare intangibile
 	private void CreateBlinkPlatform(float x, float y, float width, float cycle, float phase)
 	{
 		if (_container is null)
@@ -1130,6 +1202,7 @@ public partial class LevelGenerator : Node2D
 		_blinkPlatforms.Add(blink);
 	}
 
+	// Crea una piattaforma crepata che crolla dopo 0.45s dal contatto e si rigenera dopo 2.2s
 	private void CreateCrumblePlatform(float x, float y, float width)
 	{
 		if (_container is null)
@@ -1193,6 +1266,7 @@ public partial class LevelGenerator : Node2D
 			bodyNode => { if (ReferenceEquals(bodyNode, Player)) crumble.PlayerInside = false; });
 	}
 
+	// Popola una piattaforma statica con ostacoli, trappole, nemici o sfere bonus in base alla larghezza
 	private void PopulatePlatformObstacles(
 		float platX,
 		float platY,
@@ -1205,15 +1279,15 @@ public partial class LevelGenerator : Node2D
 		float surfaceY = platY - PlatformThickness * 0.5f;
 		float roll = rng.NextFloat();
 
-		if (width >= 185f && (roll < 0.30f || (isLowerRoute && roll < 0.45f)))
+		if (width >= 210f && (roll < 0.30f || (isLowerRoute && roll < 0.45f)))
 		{
 			SpawnCrouchGate(platX, surfaceY);
-			// Place the orb strictly AFTER the crouch gate along the stage travel direction
+			// Posiziona la sfera subito DOPO la barriera crouch nella direzione di marcia
 			SpawnOrb(new Vector2(platX + dir * 38f, surfaceY - 16f));
 			return;
 		}
 
-		if (width >= 165f && roll < (isDeathRun ? 0.62f : 0.46f))
+		if (width >= 200f && roll < (isDeathRun ? 0.62f : 0.46f))
 		{
 			SpawnTrackSaw(platX, surfaceY - 13f, width * 0.34f, 12f, isDeathRun ? 3.2f : 2.2f, rng.Range(0f, Mathf.Tau));
 			return;
@@ -1225,13 +1299,13 @@ public partial class LevelGenerator : Node2D
 			return;
 		}
 
-		if (width >= 145f && roll < 0.80f)
+		if (width >= 180f && roll < 0.80f)
 		{
-			SpawnRetractableSpikes(platX, surfaceY, Mathf.Min(72f, width * 0.4f), rng.Range(0f, 2f));
+			SpawnRetractableSpikes(platX, surfaceY, Mathf.Min(88f, width * 0.38f), rng.Range(0f, 2f));
 			return;
 		}
 
-		if (EnemyScene is not null && width >= 150f && rng.NextFloat() < 0.65f)
+		if (EnemyScene is not null && width >= 190f && rng.NextFloat() < 0.65f)
 		{
 			SpawnEnemyOnPlatform(platX, surfaceY, width);
 		}
@@ -1241,6 +1315,7 @@ public partial class LevelGenerator : Node2D
 		}
 	}
 
+	// Crea una barriera sospesa con passaggio inferiore alto 36px attraversabile solo accovacciandosi
 	private void SpawnCrouchGate(float x, float surfaceY)
 	{
 		if (_container is null)
@@ -1263,7 +1338,7 @@ public partial class LevelGenerator : Node2D
 			Shape = new RectangleShape2D { Size = new Vector2(gateW, gateH) }
 		});
 
-		// Passage sensor directly below the low barrier (requires crouch/slide to fit cleanly)
+		// Sensore posto sotto la barriera per premiare il passaggio in scivolata/crouch
 		var sensor = new Area2D
 		{
 			Position = new Vector2(0f, gateH * 0.5f + CrouchGateClearance * 0.5f),
@@ -1302,6 +1377,7 @@ public partial class LevelGenerator : Node2D
 		BindSensor(sensor, bodyNode => OnCrouchGateEntered(gate, bodyNode));
 	}
 
+	// Assegna il bonus vitalità quando il giocatore attraversa la barriera accovacciato
 	private void OnCrouchGateEntered(CrouchGateData gate, Node2D bodyNode)
 	{
 		if (gate.BonusClaimed || !ReferenceEquals(bodyNode, Player))
@@ -1330,6 +1406,7 @@ public partial class LevelGenerator : Node2D
 		SpawnCrouchSlideFeedback(gate.EffectLocalPos);
 	}
 
+	// Genera particelle e testo fluttuante al completamento di una scivolata sotto la barriera
 	private void SpawnCrouchSlideFeedback(Vector2 localPos)
 	{
 		if (_container is null || !IsInstanceValid(_container))
@@ -1377,6 +1454,7 @@ public partial class LevelGenerator : Node2D
 		tween.TweenCallback(Callable.From(popLabel.QueueFree));
 	}
 
+	// Crea un raggio laser verticale ciclico con fase di preavviso in giallo
 	private void SpawnPulseLaser(float x, float surfaceY, float height, float phase, float cycle)
 	{
 		if (_container is null)
@@ -1441,6 +1519,7 @@ public partial class LevelGenerator : Node2D
 			bodyNode => { if (ReferenceEquals(bodyNode, Player)) laser.PlayerInside = false; });
 	}
 
+	// Crea una lama rotante che pattuglia orizzontalmente lungo un binario sulla piattaforma
 	private void SpawnTrackSaw(float x, float y, float halfSpanX, float radius, float omega, float phase)
 	{
 		if (_container is null)
@@ -1499,6 +1578,7 @@ public partial class LevelGenerator : Node2D
 			bodyNode => { if (ReferenceEquals(bodyNode, Player)) saw.PlayerInside = false; });
 	}
 
+	// Crea una fila di spuntoni retrattili che emergono ciclicamente dal pavimento
 	private void SpawnRetractableSpikes(float x, float surfaceY, float width, float phase)
 	{
 		if (_container is null)
@@ -1564,6 +1644,7 @@ public partial class LevelGenerator : Node2D
 			bodyNode => { if (ReferenceEquals(bodyNode, Player)) spike.PlayerInside = false; });
 	}
 
+	// Crea un trampolino verde che lancia il personaggio verso l'alto
 	private void SpawnSpringPad(float x, float surfaceY, float bounceSpeed)
 	{
 		if (_container is null)
@@ -1604,6 +1685,7 @@ public partial class LevelGenerator : Node2D
 			bodyNode => { if (ReferenceEquals(bodyNode, Player)) pad.PlayerInside = false; });
 	}
 
+	// Crea un anello aereo direzionale che spinge il player e regala +2s di vitalità
 	private void SpawnBoostRing(Vector2 localPos, Vector2 launchVelocity)
 	{
 		if (_container is null)
@@ -1652,6 +1734,7 @@ public partial class LevelGenerator : Node2D
 			bodyNode => { if (ReferenceEquals(bodyNode, Player)) ring.PlayerInside = false; });
 	}
 
+	// Crea una sfera raccoglibile che ripristina secondi di vitalità
 	private void SpawnOrb(Vector2 localPos)
 	{
 		if (_container is null)
@@ -1666,6 +1749,7 @@ public partial class LevelGenerator : Node2D
 		_pickupBindings.Add((pickup, OnPickupCollected));
 	}
 
+	// Istanzia un nemico pattugliante sulla piattaforma e ne imposta i limiti di movimento
 	private void SpawnEnemyOnPlatform(float platX, float surfaceY, float width)
 	{
 		if (_container is null || EnemyScene is null)
@@ -1689,6 +1773,7 @@ public partial class LevelGenerator : Node2D
 		}
 	}
 
+	// Crea un portale di fine livello con titolo e descrizione della modalità selezionata
 	private void SpawnPortalWithLabel(PortalSpec spec)
 	{
 		if (_container is null)
@@ -1729,6 +1814,7 @@ public partial class LevelGenerator : Node2D
 		_container.AddChild(sub);
 	}
 
+	// Crea un'area sicura attorno ai portali che congela il timer della vitalità mentre si sceglie il portale
 	private void SpawnGoalSafeZone(Rect2 localRect)
 	{
 		if (_container is null)
@@ -1784,6 +1870,7 @@ public partial class LevelGenerator : Node2D
 			});
 	}
 
+	// Collega i segnali BodyEntered/BodyExited di un Area2D registrandoli per la pulizia automatica
 	private void BindSensor(Area2D area, Area2D.BodyEnteredEventHandler onEnter, Area2D.BodyExitedEventHandler? onExit = null)
 	{
 		area.BodyEntered += onEnter;
@@ -1795,6 +1882,7 @@ public partial class LevelGenerator : Node2D
 		_sensorBindings.Add((area, onEnter, onExit));
 	}
 
+	// Registra la superficie superiore di una piattaforma come punto di checkpoint valido
 	private void AddCheckpointFromPlatform(List<Checkpoint> list, float x, float y, float width)
 	{
 		float topY = y - PlatformThickness * 0.5f;
@@ -1809,7 +1897,7 @@ public partial class LevelGenerator : Node2D
 		});
 	}
 
-	// ---- Runtime Updates (Zero Heap Allocations) ------------------------------------------------------------
+	// ---- Aggiornamenti in Tempo Reale (Senza Allocazioni in Heap) -------------------------------------------
 
 	private void UpdateMovingPlatforms(float dt)
 	{
@@ -1943,13 +2031,13 @@ public partial class LevelGenerator : Node2D
 			switch (surf.SurfaceType)
 			{
 				case 1:
-					playerBody.ApplySurfaceModifier(1.1f, 0.22f);
+					playerBody.ApplySurfaceModifier(1.1f, 0.22f); // Ghiaccio: poca aderenza
 					break;
 				case 2:
-					playerBody.ApplySpeedBoost(1.35f, 0.9f);
+					playerBody.ApplySpeedBoost(1.35f, 0.9f); // Boost: velocità aumentata
 					break;
 				case 3:
-					playerBody.ApplySurfaceModifier(0.62f, 1.0f);
+					playerBody.ApplySurfaceModifier(0.62f, 1.0f); // Slow: rallentamento
 					break;
 			}
 		}
@@ -2067,6 +2155,7 @@ public partial class LevelGenerator : Node2D
 		}
 	}
 
+	// Infligge danno da trappola con un breve cooldown per evitare hit multipli istantanei
 	private void ApplyHazardHit(string label)
 	{
 		if (_hazardCooldown > 0f)
@@ -2080,7 +2169,7 @@ public partial class LevelGenerator : Node2D
 		TriggerCameraShake(6f, 0.2f);
 	}
 
-	// ---- Minimal Backdrop, Camera & HUD ----------------------------------------------------------------------
+	// ---- Sfondo Parallasse, Camera e HUD ---------------------------------------------------------------------
 
 	private void CreateMinimalBackdropAndHud()
 	{
@@ -2213,7 +2302,7 @@ public partial class LevelGenerator : Node2D
 
 		if (_currentMode == StageMode.VerticalTower)
 		{
-			// Only the sky is used in the tower: it scrolls vertically (mirrored so it never runs out).
+			// Nella torre usa solo il cielo scorrevole verticalmente (specchiato per continuità)
 			DrawBackdropLayer(_bgSky, size, 0f, -camPos.Y * TowerSkyScroll * zoom, true, true);
 			return;
 		}
@@ -2232,9 +2321,9 @@ public partial class LevelGenerator : Node2D
 	}
 
 	/// <summary>
-	/// Draws a parallax layer scaled to the viewport height. The layer repeats on X (and on Y when
-	/// <paramref name="repeatY"/> is set). <paramref name="mirrorRepeat"/> flips every other tile so layers
-	/// that are not seamless (sky.png) never show a visible joint.
+	/// Disegna un livello di parallasse scalato all'altezza della viewport.
+	/// Ripete in orizzontale (e in verticale se repeatY è attivo), specchiando le tile dispari
+	/// quando mirrorRepeat è vero per evitare giunture visibili.
 	/// </summary>
 	private void DrawBackdropLayer(Texture2D tex, Vector2 size, float offsetX, float offsetY, bool mirrorRepeat, bool repeatY)
 	{
@@ -2247,7 +2336,7 @@ public partial class LevelGenerator : Node2D
 		float tileW = tex.GetWidth() * scale;
 		float tileH = tex.GetHeight() * scale;
 
-		// Snap to whole screen pixels so Nearest filtering does not shimmer.
+		// Arrotonda ai pixel interi dello schermo per evitare sfarfallii con filtro Nearest
 		float originX = Mathf.Round(offsetX);
 		float originY = Mathf.Round(offsetY);
 
@@ -2353,7 +2442,7 @@ public partial class LevelGenerator : Node2D
 			return;
 		}
 
-		// Keep limits unconstrained so the player stays centered even at X = 0 and at the portal hub
+		// Limiti aperti affinché il giocatore resti sempre centrato dall'inizio fino all'hub dei portali
 		_camera.LimitLeft = -UnconstrainedCameraLimit;
 		_camera.LimitTop = -UnconstrainedCameraLimit;
 		_camera.LimitRight = UnconstrainedCameraLimit;
@@ -2378,7 +2467,7 @@ public partial class LevelGenerator : Node2D
 
 		_camera.LimitLeft = Mathf.FloorToInt(leftGlobal.X);
 		_camera.LimitRight = Mathf.CeilToInt(rightGlobal.X);
-		// Leave vertical limits open so the player stays vertically centered at both spawn and summit
+		// Limiti verticali aperti per seguire liberamente la scalata fino in cima
 		_camera.LimitTop = -UnconstrainedCameraLimit;
 		_camera.LimitBottom = UnconstrainedCameraLimit;
 		_camera.Offset = Vector2.Zero;
@@ -2423,7 +2512,7 @@ public partial class LevelGenerator : Node2D
 		_cameraShakeTimer = duration;
 	}
 
-	// ---- Helpers, Checkpoints & Death ------------------------------------------------------------------------
+	// ---- Utility, Checkpoint e Gestione Sconfitta ------------------------------------------------------------
 
 	private void ResolveSiblings()
 	{
@@ -2511,6 +2600,7 @@ public partial class LevelGenerator : Node2D
 		}
 	}
 
+	// Gestisce la caduta nel vuoto: morte istantanea in DeathRun, penalità e respawn nelle altre modalità
 	private void HandleVoidFall()
 	{
 		if (_currentMode == StageMode.DeathRun)
@@ -2544,6 +2634,7 @@ public partial class LevelGenerator : Node2D
 		ShowToast($"+{amount:0}s ORB", WarningAmber);
 	}
 
+	// Disconnette tutti i segnali ed elimina i nodi figli dello stage precedente
 	private void ClearLevel()
 	{
 		_inGoalSafeZone = false;
