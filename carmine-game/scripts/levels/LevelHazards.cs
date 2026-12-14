@@ -226,8 +226,8 @@ public partial class LevelGenerator
 
     private bool TrySpawnExtraObstacle(float platX, float platY, float width, bool isDeathRun, bool isLowerRoute, float dir, ref Xorshift64 rng)
     {
-        float bonusChance = _activeTwist is BiomeTwist.GravityAnomalies or BiomeTwist.CrimsonGauntlet ? 0.14f : 0f;
-        float chance = Mathf.Clamp(0.32f + 0.035f * _levelNumber + (isDeathRun ? 0.14f : 0f) + (isLowerRoute ? 0.06f : 0f) + bonusChance, 0f, 0.78f);
+        float bonusChance = _activeTwist is BiomeTwist.GravityAnomalies or BiomeTwist.CrimsonGauntlet ? 0.16f : 0f;
+        float chance = Mathf.Clamp(0.56f + 0.04f * _levelNumber + (isDeathRun ? 0.16f : 0f) + (isLowerRoute ? 0.08f : 0f) + bonusChance, 0f, 0.90f);
         if (rng.NextFloat() >= chance)
         {
             return false;
@@ -241,16 +241,16 @@ public partial class LevelGenerator
             ? 5
             : rng.RangeInt(0, 7);
 
-        if ((kind == 0 && width < 210f)
-            || (kind == 1 && width < 180f)
-            || (kind == 2 && (width < 240f || _levelNumber < 2))
-            || (kind == 3 && width < 200f)
-            || (kind == 6 && width < 210f))
+        if ((kind == 0 && width < 165f)
+            || (kind == 1 && width < 150f)
+            || (kind == 2 && (width < 195f || _levelNumber < 2))
+            || (kind == 3 && width < 160f)
+            || (kind == 6 && width < 170f))
         {
             kind = rng.NextFloat() < 0.45f ? 5 : 4;
         }
 
-        if (kind == 4 && width < 165f)
+        if (kind == 4 && width < 135f)
         {
             return false;
         }
@@ -261,27 +261,27 @@ public partial class LevelGenerator
                 SpawnPendulum(platX, surfaceY, rng.Range(96f, 128f), rng.Range(1.5f, 2.2f) * speedScale, rng.Range(0f, Mathf.Tau));
                 break;
             case 1:
-                SpawnCrusher(platX + rng.Range(-0.22f, 0.22f) * width, surfaceY, rng.Range(2.3f, 3.0f) / speedScale, rng.Range(0f, 2.5f));
+                SpawnCrusher(platX + rng.Range(-0.18f, 0.18f) * width, surfaceY, rng.Range(2.3f, 3.0f) / speedScale, rng.Range(0f, 2.5f));
                 break;
             case 2:
-                SpawnSentry(platX + dir * (width * 0.5f - 20f), surfaceY, -dir, rng.Range(2.4f, 3.1f) / speedScale, rng.Range(0f, 2f), width * 0.9f);
+                SpawnSentry(platX + dir * (width * 0.5f - 18f), surfaceY, -dir, rng.Range(2.4f, 3.1f) / speedScale, rng.Range(0f, 2f), width * 1.15f);
                 break;
             case 3:
-                SpawnOrbiters(platX, surfaceY - 46f, Mathf.Min(56f, width * 0.3f), (rng.NextFloat() < 0.5f ? -1f : 1f) * rng.Range(2.0f, 2.8f) * speedScale, _levelNumber >= 5 ? 3 : 2);
+                SpawnOrbiters(platX, surfaceY - 46f, Mathf.Min(56f, width * 0.32f), (rng.NextFloat() < 0.5f ? -1f : 1f) * rng.Range(2.0f, 2.8f) * speedScale, _levelNumber >= 5 ? 3 : 2);
                 break;
             case 5:
                 bool repulsor = rng.NextFloat() < 0.45f;
                 SpawnGravityWell(platX, surfaceY - 64f, rng.Range(85f, 115f), repulsor ? -480f : 440f);
                 break;
             case 6:
-                SpawnSweeperBeam(platX, surfaceY, Mathf.Min(92f, width * 0.42f), rng.Range(1.7f, 2.4f) * speedScale, rng.Range(0f, Mathf.Tau));
+                SpawnSweeperBeam(platX, surfaceY, Mathf.Min(92f, width * 0.44f), rng.Range(1.7f, 2.4f) * speedScale, rng.Range(0f, Mathf.Tau));
                 break;
             default:
-                SpawnMine(platX + rng.Range(-0.2f, 0.2f) * width, surfaceY);
+                SpawnMine(platX + rng.Range(-0.18f, 0.18f) * width, surfaceY);
                 break;
         }
 
-        if (kind != 2 && rng.NextFloat() < 0.55f)
+        if (kind != 2 && rng.NextFloat() < 0.45f)
         {
             float orbY = kind == 5 ? surfaceY - 64f : surfaceY - 18f;
             SpawnOrb(new Vector2(platX, orbY));
@@ -292,7 +292,7 @@ public partial class LevelGenerator
 
     private void TrySpawnTowerHazard(float platX, float platY, float width, ref Xorshift64 rng)
     {
-        float chance = Mathf.Clamp(0.16f + 0.025f * _levelNumber, 0f, 0.42f);
+        float chance = Mathf.Clamp(0.42f + 0.03f * _levelNumber, 0f, 0.78f);
         if (rng.NextFloat() >= chance)
         {
             return;

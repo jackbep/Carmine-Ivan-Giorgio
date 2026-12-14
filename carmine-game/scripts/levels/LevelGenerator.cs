@@ -256,13 +256,14 @@ public partial class LevelGenerator : Node2D
 	[Export] public int StageSegments = 9;
 
 	[ExportGroup("Torre Verticale (Doodle Jump)")]
-	[Export] public float TowerWidth = 1200f;
+	[Export] public float TowerWidth = 1450f;
 	[Export] public float TowerHeight = 2600f;
 	[Export] public float TowerMinGapY = 78f;
 	[Export] public float TowerMaxGapY = 122f;
 	[Export] public float TowerSpringJumpSpeed = 760f;
 
 	[ExportGroup("Regole e Ricompense")]
+	[Export] public float ExtraTimeDrainPerSecond = 2.8f;
 	[Export] public float FallPenalty = 5f;
 	[Export] public float OrbTimeBonus = 6f;
 	[Export] public float CrouchGateBonus = 3f;
@@ -415,6 +416,10 @@ public partial class LevelGenerator : Node2D
 		if (!_inGoalSafeZone)
 		{
 			_levelElapsed += dt;
+			if (!_transitioningLevel && ExtraTimeDrainPerSecond > 0f && Vitality is not null && IsInstanceValid(Vitality) && !Vitality.IsDecayPaused)
+			{
+				Vitality.ModifyVitality(-ExtraTimeDrainPerSecond * dt);
+			}
 		}
 
 		if (_hazardCooldown > 0f)
@@ -631,7 +636,7 @@ public partial class LevelGenerator : Node2D
 
 		const float startX = 0f;
 		const float startY = 0f;
-		const float startPlatformWidth = 290f;
+		const float startPlatformWidth = 460f;
 		CreateStaticPlatform(startX, startY, startPlatformWidth, _palette.Accent, false);
 		_respawn = ToGlobal(new Vector2(startX, startY - PlatformThickness * 0.5f));
 		PlacePlayer(_respawn, dir);
@@ -659,7 +664,7 @@ public partial class LevelGenerator : Node2D
 				for (int s = 0; s < branchSteps; s++)
 				{
 					float gap = rng.Range(MinHorizontalGap * 1.15f, MaxHorizontalGap * 1.25f);
-					float width = rng.Range(165f, 250f);
+					float width = rng.Range(360f, 560f);
 					upperY = Mathf.Clamp(upperY + rng.Range(-70f, 65f), minY - 140f, mainY - 45f);
 					float platX = upperX + dir * (gap + width * 0.5f);
 
@@ -668,21 +673,18 @@ public partial class LevelGenerator : Node2D
 						SpawnBoostRing(new Vector2(upperX + dir * (gap * 0.5f), upperY - 36f), new Vector2(dir * 460f, -380f));
 					}
 
-					if (s == 1 && rng.NextFloat() < 0.55f)
+					if (s == 1 && rng.NextFloat() < 0.40f)
 					{
-						CreateMovingPlatform(platX, upperY, width, new Vector2(55f, 0f), 2.4f, rng.Range(0f, Mathf.Tau));
+						CreateMovingPlatform(platX, upperY, width * 0.65f, new Vector2(55f, 0f), 2.4f, rng.Range(0f, Mathf.Tau));
 					}
-					else if (rng.NextFloat() < 0.35f)
+					else if (rng.NextFloat() < 0.25f)
 					{
-						CreateBlinkPlatform(platX, upperY, width, 2.2f, rng.Range(0f, 2f));
+						CreateBlinkPlatform(platX, upperY, width * 0.65f, 2.2f, rng.Range(0f, 2f));
 					}
 					else
 					{
 						CreateStaticPlatform(platX, upperY, width, _palette.Accent, false);
-						if (rng.NextFloat() < 0.65f)
-						{
-							SpawnOrb(new Vector2(platX, upperY - PlatformThickness * 0.5f - 18f));
-						}
+						PopulatePlatformObstacles(platX, upperY, width, isDeathRun, false, dir, ref rng);
 					}
 
 					upperX = platX + dir * (width * 0.5f);
@@ -691,11 +693,11 @@ public partial class LevelGenerator : Node2D
 				for (int s = 0; s < branchSteps; s++)
 				{
 					float gap = rng.Range(MinHorizontalGap, MaxHorizontalGap);
-					float width = rng.Range(250f, 370f);
+					float width = rng.Range(560f, 860f);
 					lowerY = Mathf.Clamp(lowerY + rng.Range(-55f, 75f), mainY + 40f, maxY + 140f);
 					float platX = lowerX + dir * (gap + width * 0.5f);
 
-					int specialSurface = rng.NextFloat() < 0.28f ? rng.RangeInt(1, 4) : 0;
+					int specialSurface = rng.NextFloat() < 0.32f ? rng.RangeInt(1, 4) : 0;
 					Color topCol = specialSurface switch
 					{
 						1 => new Color("#7ce8ff"),
@@ -713,7 +715,7 @@ public partial class LevelGenerator : Node2D
 				float furtherEdge = isReverse ? Mathf.Min(upperX, lowerX) : Mathf.Max(upperX, lowerX);
 				cursorX = furtherEdge + dir * rng.Range(130f, 185f);
 
-				const float hubWidth = 300f;
+				const float hubWidth = 480f;
 				float hubX = cursorX + dir * (hubWidth * 0.5f);
 				CreateStaticPlatform(hubX, mainY, hubWidth, _palette.Accent, false);
 				AddCheckpointFromPlatform(checkpoints, hubX, mainY, hubWidth);
@@ -722,7 +724,7 @@ public partial class LevelGenerator : Node2D
 			else
 			{
 				float gap = rng.Range(MinHorizontalGap * gapScale, MaxHorizontalGap * gapScale);
-				float width = rng.Range(220f, 360f);
+				float width = rng.Range(520f, 840f);
 				float deltaY = rng.Range(-MaxStepUpHeight, MaxStepDownHeight);
 				mainY = Mathf.Clamp(mainY + deltaY, minY, maxY);
 				float platX = cursorX + dir * (gap + width * 0.5f);
@@ -733,13 +735,13 @@ public partial class LevelGenerator : Node2D
 				}
 
 				float roll = rng.NextFloat();
-				if (roll < 0.16f && i > 0)
+				if (roll < 0.12f && i > 0)
 				{
-					CreateCrumblePlatform(platX, mainY, width);
+					CreateCrumblePlatform(platX, mainY, width * 0.6f);
 				}
-				else if (roll < 0.30f && i > 0)
+				else if (roll < 0.22f && i > 0)
 				{
-					CreateMovingPlatform(platX, mainY, width, new Vector2(0f, 52f), 2.3f, rng.Range(0f, Mathf.Tau));
+					CreateMovingPlatform(platX, mainY, width * 0.6f, new Vector2(0f, 52f), 2.3f, rng.Range(0f, Mathf.Tau));
 				}
 				else
 				{
@@ -747,6 +749,7 @@ public partial class LevelGenerator : Node2D
 					if (!isDeathRun && i % 3 == 2 && width >= 240f)
 					{
 						AddCheckpointFromPlatform(checkpoints, platX, mainY, width);
+						PopulatePlatformObstacles(platX + dir * (width * 0.22f), mainY, width * 0.48f, isDeathRun, false, dir, ref rng);
 					}
 					else
 					{
@@ -768,7 +771,7 @@ public partial class LevelGenerator : Node2D
 
 	private void BuildHorizontalExitPortalHub(float cursorX, float mainY, float dir, ref Xorshift64 rng)
 	{
-		const float portalPlatformWidth = 220f;
+		const float portalPlatformWidth = 300f;
 		const float portalPlatformGap = 65f;
 		const float stepAdvance = portalPlatformWidth + portalPlatformGap;
 
@@ -877,7 +880,7 @@ public partial class LevelGenerator : Node2D
 			stepIndex++;
 
 			bool isNearSummit = currentY <= targetTopY + 110f;
-			float width = isNearSummit ? rng.Range(210f, 265f) : rng.Range(155f, 225f);
+			float width = isNearSummit ? rng.Range(320f, 420f) : rng.Range(270f, 410f);
 			float roll = isNearSummit ? 1.0f : rng.NextFloat();
 
 			bool isMoving = roll < 0.20f;
@@ -886,8 +889,8 @@ public partial class LevelGenerator : Node2D
 
 			float minAllowedX = -wallLimit + reachHalf;
 			float maxAllowedX = wallLimit - reachHalf;
-			float minReachX = Mathf.Max(minAllowedX, prevX - 210f);
-			float maxReachX = Mathf.Min(maxAllowedX, prevX + 210f);
+			float minReachX = Mathf.Max(minAllowedX, prevX - 240f);
+			float maxReachX = Mathf.Min(maxAllowedX, prevX + 240f);
 			if (minReachX > maxReachX)
 			{
 				minReachX = maxReachX = Mathf.Clamp(prevX, minAllowedX, maxAllowedX);
@@ -908,7 +911,7 @@ public partial class LevelGenerator : Node2D
 			{
 				CreateMovingPlatform(x, currentY, width, new Vector2(travel, 0f), 2.3f, rng.Range(0f, Mathf.Tau));
 			}
-			else if (roll < 0.30f)
+			else if (roll < 0.28f)
 			{
 				CreateCrumblePlatform(x, currentY, width);
 			}
@@ -920,13 +923,13 @@ public partial class LevelGenerator : Node2D
 				{
 					SpawnSpringPad(x, currentY - OneWayThickness * 0.5f, TowerSpringJumpSpeed);
 				}
-				else if (rng.NextFloat() < 0.34f)
-				{
-					SpawnOrb(new Vector2(x, currentY - OneWayThickness * 0.5f - 18f));
-				}
 				else
 				{
 					TrySpawnTowerHazard(x, currentY, width, ref rng);
+					if (rng.NextFloat() < 0.34f)
+					{
+						SpawnOrb(new Vector2(x + rng.Range(-width * 0.25f, width * 0.25f), currentY - OneWayThickness * 0.5f - 18f));
+					}
 				}
 			}
 
@@ -961,7 +964,7 @@ public partial class LevelGenerator : Node2D
 
 	private void TryPlaceTowerAlternative(ref Xorshift64 rng, float mainX, float mainLeft, float mainRight, float currentY, float wallLimit)
 	{
-		float altWidth = rng.Range(140f, 205f);
+		float altWidth = rng.Range(220f, 320f);
 		float altHalf = altWidth * 0.5f;
 
 		float leftMin = -wallLimit + altHalf;
@@ -990,6 +993,7 @@ public partial class LevelGenerator : Node2D
 
 		RegisterTowerSlot(altX - altHalf, altX + altHalf, altY);
 		CreateStaticPlatform(altX, altY, altWidth, _palette.Accent.Lightened(0.15f), true);
+		TrySpawnTowerHazard(altX, altY, altWidth, ref rng);
 		if (rng.NextFloat() < 0.45f)
 		{
 			SpawnOrb(new Vector2(altX, altY - OneWayThickness * 0.5f - 18f));
@@ -1339,47 +1343,73 @@ public partial class LevelGenerator : Node2D
 		float dir,
 		ref Xorshift64 rng)
 	{
+		int slots = width >= 620f ? 3 : (width >= 380f ? 2 : 1);
+		float usableWidth = width - 48f;
+		float slotWidth = usableWidth / slots;
+		float leftStart = platX - usableWidth * 0.5f;
+
+		for (int s = 0; s < slots; s++)
+		{
+			if (slots > 1 && rng.NextFloat() < (isDeathRun ? 0.08f : 0.18f))
+			{
+				continue;
+			}
+
+			float slotCenterX = leftStart + slotWidth * (s + 0.5f);
+			SpawnSingleSlotObstacle(slotCenterX, platY, slotWidth, isDeathRun, isLowerRoute, dir, ref rng);
+		}
+	}
+
+	private void SpawnSingleSlotObstacle(
+		float slotX,
+		float platY,
+		float slotWidth,
+		bool isDeathRun,
+		bool isLowerRoute,
+		float dir,
+		ref Xorshift64 rng)
+	{
 		float surfaceY = platY - PlatformThickness * 0.5f;
 
-		if (TrySpawnExtraObstacle(platX, platY, width, isDeathRun, isLowerRoute, dir, ref rng))
+		if (TrySpawnExtraObstacle(slotX, platY, slotWidth, isDeathRun, isLowerRoute, dir, ref rng))
 		{
 			return;
 		}
 
 		float roll = rng.NextFloat();
 
-		if (width >= 210f && (roll < 0.30f || (isLowerRoute && roll < 0.45f)))
+		if (slotWidth >= 150f && (roll < 0.28f || (isLowerRoute && roll < 0.42f)))
 		{
-			SpawnCrouchGate(platX, surfaceY);
-			SpawnOrb(new Vector2(platX + dir * 38f, surfaceY - 16f));
+			SpawnCrouchGate(slotX, surfaceY);
+			SpawnOrb(new Vector2(slotX + dir * 34f, surfaceY - 16f));
 			return;
 		}
 
-		if (width >= 200f && roll < (isDeathRun ? 0.62f : 0.46f))
+		if (slotWidth >= 165f && roll < (isDeathRun ? 0.62f : 0.48f))
 		{
-			SpawnTrackSaw(platX, surfaceY - 13f, width * 0.34f, 12f, isDeathRun ? 3.2f : 2.2f, rng.Range(0f, Mathf.Tau));
+			SpawnTrackSaw(slotX, surfaceY - 13f, slotWidth * 0.36f, 12f, isDeathRun ? 3.2f : 2.3f, rng.Range(0f, Mathf.Tau));
 			return;
 		}
 
-		if (roll < (isDeathRun ? 0.80f : 0.62f))
+		if (roll < (isDeathRun ? 0.82f : 0.68f))
 		{
-			SpawnPulseLaser(platX, surfaceY, 84f, rng.Range(0f, 2f), isDeathRun ? 1.85f : 2.4f);
+			SpawnPulseLaser(slotX, surfaceY, 84f, rng.Range(0f, 2f), isDeathRun ? 1.85f : 2.4f);
 			return;
 		}
 
-		if (width >= 180f && roll < 0.80f)
+		if (slotWidth >= 140f && roll < 0.88f)
 		{
-			SpawnRetractableSpikes(platX, surfaceY, Mathf.Min(88f, width * 0.38f), rng.Range(0f, 2f));
+			SpawnRetractableSpikes(slotX, surfaceY, Mathf.Min(96f, slotWidth * 0.48f), rng.Range(0f, 2f));
 			return;
 		}
 
-		if (EnemyScene is not null && width >= 190f && rng.NextFloat() < 0.65f)
+		if (EnemyScene is not null && slotWidth >= 160f && rng.NextFloat() < 0.70f)
 		{
-			SpawnEnemyOnPlatform(platX, surfaceY, width);
+			SpawnEnemyOnPlatform(slotX, surfaceY, slotWidth);
 		}
-		else if (rng.NextFloat() < 0.55f)
+		else if (rng.NextFloat() < 0.50f)
 		{
-			SpawnOrb(new Vector2(platX, surfaceY - 18f));
+			SpawnOrb(new Vector2(slotX, surfaceY - 18f));
 		}
 	}
 
@@ -2726,7 +2756,12 @@ public partial class LevelGenerator : Node2D
 	{
 		_orbsCollectedThisRun++;
 		Vitality?.ModifyVitality(amount);
-		ShowToast($"+{amount:0}s ORB", WarningAmber);
+		if (Player is CharacterBody2d playerBody)
+		{
+			playerBody.AddOrbEnergy();
+		}
+
+		ShowToast($"+{amount:0}s ORB  |  +CARICA DASH", WarningAmber);
 	}
 
 	private void ClearLevel()
