@@ -19,13 +19,14 @@ config/icon="uid://b2i33qqvajaho"
 
 EventBus="*res://autoload/EventBus.cs"
 RunManager="*res://autoload/RunManager.cs"
+SettingsManager="*res://autoload/SettingsManager.cs"
 
 [display]
 
 window/size/viewport_width=1920
 window/size/viewport_height=1080
 window/stretch/mode="canvas_items"
-window/stretch/scale_mode="integer"
+window/stretch/scale_mode="fractional"
 
 [dotnet]
 

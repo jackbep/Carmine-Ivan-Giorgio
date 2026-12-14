@@ -1,6 +1,8 @@
 [gd_scene format=3 uid="uid://cmvhlf8i66l7m"]
 
 [ext_resource type="Script" uid="uid://de8onk8j3mdlw" path="res://CharacterBody2d.cs" id="1_ix5a4"]
+[ext_resource type="Script" uid="uid://nj0dmael622g" path="res://components/StatSheet.cs" id="2_stat"]
+[ext_resource type="Script" uid="uid://cbky60bbtppfm" path="res://components/VitalityComponent.cs" id="3_vital"]
 
 [sub_resource type="PlaceholderTexture2D" id="PlaceholderTexture2D_ix5a4"]
 
@@ -18,3 +20,13 @@ texture = SubResource("PlaceholderTexture2D_ix5a4")
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1702540548]
 position = Vector2(196, 187)
 shape = SubResource("RectangleShape2D_epypp")
+
+[node name="StatSheet" type="Node" parent="."]
+script = ExtResource("2_stat")
+BaseMaxVitality = 100.0
+BaseVitalityDecayRate = 1.0
+
+[node name="VitalityComponent" type="Node" parent="." node_paths=PackedStringArray("StatSheet")]
+script = ExtResource("3_vital")
+StatSheet = NodePath("../StatSheet")
+NoHitDecayMultiplier = 1.0

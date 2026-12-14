@@ -1,21 +1,12 @@
 [gd_scene format=3 uid="uid://dumraf7d8qd35"]
 
 [ext_resource type="Script" uid="uid://jkvjklpdc6im" path="res://scenes/TestVitality.cs" id="1_7qn58"]
-[ext_resource type="Script" uid="uid://nj0dmael622g" path="res://components/StatSheet.cs" id="2_g57uw"]
-[ext_resource type="Script" uid="uid://cbky60bbtppfm" path="res://components/VitalityComponent.cs" id="3_hyck8"]
 [ext_resource type="PackedScene" uid="uid://bugnqkoqfyn66" path="res://Barra.tscn" id="4_barra"]
 [ext_resource type="PackedScene" uid="uid://cmvhlf8i66l7m" path="res://personaggio.tscn" id="5_pers"]
 [ext_resource type="PackedScene" uid="uid://dmug5bmhb4ncx" path="res://staticbody.tscn" id="6_stat"]
 
 [node name="Node2D" type="Node2D" unique_id=2140404597]
 script = ExtResource("1_7qn58")
-
-[node name="StatSheet" type="Node" parent="." unique_id=1218336414]
-script = ExtResource("2_g57uw")
-
-[node name="VitalityComponent" type="Node" parent="." unique_id=1903024885 node_paths=PackedStringArray("StatSheet")]
-script = ExtResource("3_hyck8")
-StatSheet = NodePath("../StatSheet")
 
 [node name="ProgressBar" parent="." unique_id=1385202282 instance=ExtResource("4_barra")]
 

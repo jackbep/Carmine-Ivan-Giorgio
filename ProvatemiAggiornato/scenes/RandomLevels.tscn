@@ -1,21 +1,12 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" uid="uid://jkvjklpdc6im" path="res://scenes/TestVitality.cs" id="1_root"]
-[ext_resource type="Script" uid="uid://nj0dmael622g" path="res://components/StatSheet.cs" id="2_stat"]
-[ext_resource type="Script" uid="uid://cbky60bbtppfm" path="res://components/VitalityComponent.cs" id="3_vital"]
 [ext_resource type="PackedScene" uid="uid://bugnqkoqfyn66" path="res://Barra.tscn" id="4_barra"]
 [ext_resource type="PackedScene" uid="uid://cmvhlf8i66l7m" path="res://personaggio.tscn" id="5_pers"]
 [ext_resource type="Script" path="res://scripts/levels/LevelGenerator.cs" id="6_levelgen"]
 
 [node name="RandomLevels" type="Node2D"]
 script = ExtResource("1_root")
-
-[node name="StatSheet" type="Node" parent="."]
-script = ExtResource("2_stat")
-
-[node name="VitalityComponent" type="Node" parent="." node_paths=PackedStringArray("StatSheet")]
-script = ExtResource("3_vital")
-StatSheet = NodePath("../StatSheet")
 
 [node name="HUD" type="CanvasLayer" parent="."]
 
@@ -26,4 +17,4 @@ StatSheet = NodePath("../StatSheet")
 [node name="LevelGenerator" type="Node2D" parent="." node_paths=PackedStringArray("Player", "Vitality")]
 script = ExtResource("6_levelgen")
 Player = NodePath("../CharacterBody2D")
-Vitality = NodePath("../VitalityComponent")
+Vitality = NodePath("../CharacterBody2D/VitalityComponent")

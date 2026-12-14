@@ -12,6 +12,7 @@ namespace CarmineGame.Components;
 [GlobalClass]
 public partial class VitalityComponent : Node
 {
+	[ExportGroup("Vitality Settings")]
 	[Export]
 	public StatSheet? StatSheet { get; set; }
 
@@ -22,7 +23,7 @@ public partial class VitalityComponent : Node
 	public float NoHitThreshold { get; set; } = 6.0f;
 
 	[Export(PropertyHint.Range, "0.0,1.0,0.05")]
-	public float NoHitDecayMultiplier { get; set; } = 0.75f;
+	public float NoHitDecayMultiplier { get; set; } = 1.0f;
 
 	[Export]
 	public float RoomClearBonus { get; set; } = 15.0f;
@@ -74,7 +75,7 @@ public partial class VitalityComponent : Node
 
 	public override void _ExitTree()
 	{
-		if (StatSheet is not null)
+		if (StatSheet is not null && IsInstanceValid(StatSheet))
 		{
 			StatSheet.OnStatChanged -= HandleStatChanged;
 		}
@@ -85,6 +86,9 @@ public partial class VitalityComponent : Node
 			EventBus.Instance.OnPerfectDodgePerformed -= HandlePerfectDodge;
 			EventBus.Instance.OnRoomCleared -= HandleRoomCleared;
 		}
+
+		OnVitalityChanged = null;
+		OnVitalityDepleted = null;
 	}
 
 	public override void _Process(double delta)
@@ -96,7 +100,7 @@ public partial class VitalityComponent : Node
 			_invulnerabilityTimer = MathF.Max(0.0f, _invulnerabilityTimer - dt);
 		}
 
-		if (!IsPlayer || IsDecayPaused || CurrentVitality <= 0.0f || StatSheet is null)
+		if (!IsPlayer || IsDecayPaused || CurrentVitality <= 0.0f || StatSheet is null || !IsInstanceValid(StatSheet))
 		{
 			return;
 		}
@@ -104,7 +108,7 @@ public partial class VitalityComponent : Node
 		NoHitTimer += dt;
 		float decayRate = StatSheet.GetStat(StatType.VitalityDecayRate);
 
-		if (NoHitTimer >= NoHitThreshold)
+		if (NoHitTimer >= NoHitThreshold && !Mathf.IsEqualApprox(NoHitDecayMultiplier, 1.0f))
 		{
 			decayRate *= NoHitDecayMultiplier;
 		}

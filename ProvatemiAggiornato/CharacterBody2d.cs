@@ -36,6 +36,12 @@ public partial class CharacterBody2d : CharacterBody2D
 	[Export(PropertyHint.Range, "0.0,1.0,0.05")] public float DashAfterimageAlpha = 0.55f;
 	[Export] public float SquashStretchRecoverySpeed = 18.0f;
 
+	[ExportCategory("Telecamera")]
+	[Export] public bool ManageCamera = true;
+	[Export] public float CameraSmoothingSpeed = 8.5f;
+	[Export(PropertyHint.Range, "0.25,4.0,0.05")] public float CameraZoom = 1.0f;
+
+	private const int UnconstrainedCameraLimit = 10_000_000;
 	private const double DeathReloadDelaySeconds = 0.5;
 	private const float LandingSquashMinFallSpeed = 80.0f;
 	private const float SurfaceModifierGraceSeconds = 0.05f;
@@ -53,10 +59,13 @@ public partial class CharacterBody2d : CharacterBody2D
 	private static readonly NodePath ModulateAlphaPath = new("modulate:a");
 
 	private VitalityComponent? _vitalityComponent;
+	private Camera2D? _camera;
 	private CanvasItem? _visualNode;
 	private CanvasItem? _visualTransformNode;
 	private CollisionShape2D? _collisionShape;
 	private Shape2D? _standingShape;
+	private PhysicsShapeQueryParameters2D? _standUpQuery;
+	private Godot.Collections.Array<Rid>? _excludeRids;
 	private SceneTreeTimer? _reloadTimer;
 
 	private Vector2 _baseVisualScale = Vector2.One;
@@ -93,11 +102,12 @@ public partial class CharacterBody2d : CharacterBody2D
 	private float _speedBoostTimer;
 
 	public bool IsCrouching => _isCrouching;
+	public Vector2 CollisionCenterOffset => _baseCollisionPosition;
 
 	public override void _Ready()
 	{
 		_vitalityComponent = GetNodeOrNull<VitalityComponent>(VitalityComponentPath);
-		if (_vitalityComponent is not null)
+		if (_vitalityComponent is not null && IsInstanceValid(_vitalityComponent))
 		{
 			_vitalityComponent.OnVitalityDepleted += HandleDeath;
 		}
@@ -108,11 +118,15 @@ public partial class CharacterBody2d : CharacterBody2D
 
 		InitializeCollisionShape();
 		InitializeVisualNodes();
+		if (ManageCamera)
+		{
+			EnsureCamera();
+		}
 	}
 
 	public override void _ExitTree()
 	{
-		if (_vitalityComponent is not null)
+		if (_vitalityComponent is not null && IsInstanceValid(_vitalityComponent))
 		{
 			_vitalityComponent.OnVitalityDepleted -= HandleDeath;
 		}
@@ -123,6 +137,60 @@ public partial class CharacterBody2d : CharacterBody2D
 		}
 
 		_reloadTimer = null;
+	}
+
+	/// <summary>
+	/// Returns the player's centered <see cref="Camera2D"/>, creating and configuring it if needed.
+	/// </summary>
+	public Camera2D EnsureCamera()
+	{
+		if (_camera is null || !IsInstanceValid(_camera))
+		{
+			foreach (Node child in GetChildren())
+			{
+				if (child is Camera2D existing)
+				{
+					_camera = existing;
+					break;
+				}
+			}
+
+			if (_camera is null)
+			{
+				_camera = new Camera2D { Name = "PlayerCamera" };
+				AddChild(_camera);
+			}
+		}
+
+		_camera.Position = _baseCollisionPosition;
+		_camera.AnchorMode = Camera2D.AnchorModeEnum.DragCenter;
+		_camera.DragHorizontalEnabled = false;
+		_camera.DragVerticalEnabled = false;
+		_camera.PositionSmoothingEnabled = true;
+		_camera.PositionSmoothingSpeed = CameraSmoothingSpeed;
+		_camera.LimitSmoothed = false;
+		_camera.LimitLeft = -UnconstrainedCameraLimit;
+		_camera.LimitTop = -UnconstrainedCameraLimit;
+		_camera.LimitRight = UnconstrainedCameraLimit;
+		_camera.LimitBottom = UnconstrainedCameraLimit;
+		float zoom = Mathf.Max(0.25f, CameraZoom);
+		_camera.Zoom = new Vector2(zoom, zoom);
+		_camera.MakeCurrent();
+		return _camera;
+	}
+
+	/// <summary>
+	/// Sets horizontal facing direction (+1 right, -1 left) and immediately refreshes the visual transform.
+	/// </summary>
+	public void SetFacingDirection(float direction)
+	{
+		if (Mathf.Abs(direction) <= 0.01f)
+		{
+			return;
+		}
+
+		_facingDirection = Mathf.Sign(direction);
+		ApplyVisualTransform();
 	}
 
 	/// <summary>
@@ -358,6 +426,12 @@ public partial class CharacterBody2d : CharacterBody2D
 		_baseCollisionPosition = _collisionShape.Position;
 		_standingShape = (Shape2D)_collisionShape.Shape.Duplicate();
 		_collisionShape.Shape = (Shape2D)_collisionShape.Shape.Duplicate();
+		_excludeRids = new Godot.Collections.Array<Rid> { GetRid() };
+		_standUpQuery = new PhysicsShapeQueryParameters2D
+		{
+			Shape = _standingShape,
+			Exclude = _excludeRids
+		};
 
 		switch (_collisionShape.Shape)
 		{
@@ -435,7 +509,7 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private bool CanStandUp()
 	{
-		if (_collisionShape is null || _standingShape is null)
+		if (_collisionShape is null || _standingShape is null || _standUpQuery is null)
 		{
 			return true;
 		}
@@ -449,15 +523,10 @@ public partial class CharacterBody2d : CharacterBody2D
 		Transform2D checkTransform = GlobalTransform;
 		checkTransform.Origin = ToGlobal(_baseCollisionPosition + new Vector2(0f, -1.5f));
 
-		PhysicsShapeQueryParameters2D query = new()
-		{
-			Shape = _standingShape,
-			Transform = checkTransform,
-			CollisionMask = CollisionMask,
-			Exclude = new Godot.Collections.Array<Rid> { GetRid() }
-		};
+		_standUpQuery.Transform = checkTransform;
+		_standUpQuery.CollisionMask = CollisionMask;
 
-		return spaceState.IntersectShape(query, 1).Count == 0;
+		return spaceState.IntersectShape(_standUpQuery, 1).Count == 0;
 	}
 
 	private static bool IsCrouchPressed()
@@ -882,7 +951,7 @@ public partial class CharacterBody2d : CharacterBody2D
 		SceneTree? tree = GetTree();
 		if (tree is not null)
 		{
-			_reloadTimer = tree.CreateTimer(DeathReloadDelaySeconds);
+			_reloadTimer = tree.CreateTimer(DeathReloadDelaySeconds, processAlways: false);
 			_reloadTimer.Timeout += HandleReloadTimeout;
 		}
 	}
