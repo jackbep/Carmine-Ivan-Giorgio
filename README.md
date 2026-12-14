@@ -10,3 +10,16 @@ per provare il gioco con la generazione dei livelli casuali, non aprite la carte
 
 ## E aprite ProvatemiAggiornato
 ![description](tutorial/secondopasso.png)
+
+---
+
+# QAF a cui ho avuto l'obbligo di rispondere
+
+## - Il gioco è bello
+### si
+
+## - è un gioco?
+### si
+
+## - partecipate ai TGA del 2027?
+### 🤫
