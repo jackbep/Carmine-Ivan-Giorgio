@@ -70,7 +70,7 @@ animations = [{
 }],
 "loop": 1,
 "name": &"idle",
-"speed": 6.0
+"speed": 20.0
 }, {
 "frames": [{
 "duration": 1.0,
@@ -118,7 +118,7 @@ texture_filter = 1
 position = Vector2(196, 188)
 scale = Vector2(2, 2)
 sprite_frames = SubResource("SpriteFrames_main")
-animation = &"walk"
+animation = &"idle"
 autoplay = "idle"
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1702540548]

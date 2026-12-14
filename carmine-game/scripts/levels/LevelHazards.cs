@@ -13,8 +13,8 @@ public partial class LevelGenerator
 {
     private const float PlayerHitHalfWidth = 12f;
     private const int MaxMeteors = 3;
-    private const float SentryAimTime = 0.85f;
-    private const float SentryBoltSpeed = 430f;
+    private const float SentryAimTime = 0.65f;
+    private const float SentryBoltSpeed = 620f;
     private const float MineTriggerRadius = 46f;
     private const float MineBlastRadius = 78f;
 
@@ -271,7 +271,7 @@ public partial class LevelGenerator
                 break;
             case 5:
                 bool repulsor = rng.NextFloat() < 0.45f;
-                SpawnGravityWell(platX, surfaceY - 64f, rng.Range(85f, 115f), repulsor ? -480f : 440f);
+                SpawnGravityWell(platX, surfaceY - 58f, rng.Range(145f, 185f), repulsor ? -2200f : 2100f);
                 break;
             case 6:
                 SpawnSweeperBeam(platX, surfaceY, Mathf.Min(92f, width * 0.44f), rng.Range(1.7f, 2.4f) * speedScale, rng.Range(0f, Mathf.Tau));
@@ -855,7 +855,7 @@ public partial class LevelGenerator
                     if (CircleHitsBox(center, MineTriggerRadius, _playerHitCenter, _playerHitHalf))
                     {
                         m.State = 1;
-                        m.Timer = 0.85f;
+                        m.Timer = 0.45f;
                         m.Age = 0f;
                     }
 
@@ -904,25 +904,40 @@ public partial class LevelGenerator
         }
     }
 
-    private void UpdateGravityWells(float dt)
+private void UpdateGravityWells(float dt)
     {
         for (int i = 0; i < _gravityWells.Count; i++)
         {
             GravityWellHazard w = _gravityWells[i];
-            w.PulsePhase += dt * 1.1f;
+            w.PulsePhase += dt * 1.4f;
             w.Node.QueueRedraw();
 
             Vector2 toCenter = w.Node.Position - _playerHitCenter;
             float distSq = toCenter.LengthSquared();
-            if (distSq > 16f && distSq < w.Radius * w.Radius && Player is not null)
+            if (distSq > 9f && distSq < w.Radius * w.Radius && Player is not null)
             {
                 float dist = Mathf.Sqrt(distSq);
-                float falloff = 1f - (dist / w.Radius);
-                Vector2 pull = (toCenter / dist) * (w.Strength * falloff * dt);
-                Player.Velocity += pull;
+                float norm = 1f - (dist / w.Radius); // 0 sul bordo, 1 al centro
+                float curve = 0.35f + 0.65f * norm;
+                Vector2 dir = toCenter / dist;
+                Vector2 force = dir * (w.Strength * curve);
+
+                // Se attrae e il player e' a terra, aggiungi una leggera spinta verso l'alto per staccarlo dal suolo
+                if (w.Strength > 0f && Player.IsOnFloor())
+                {
+                    force.Y -= w.Strength * 0.38f * norm;
+                }
+
+                Player.Velocity += force * dt;
+
+                // Riduce temporaneamente il grip a terra mentre sei dentro il vortice
+                if (Player is CharacterBody2d playerBody)
+                {
+                    playerBody.ApplySurfaceModifier(0.75f, 0.25f);
+                }
             }
         }
-    }
+}
 
     private void UpdateSweepers(float dt)
     {
