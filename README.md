@@ -9,4 +9,4 @@ per provare il gioco con la generazione dei livelli casuali, non aprite la carte
 ![description](tutorial/primopasso.png)
 
 ## E aprite ProvatemiAggiornato
-![description](images/secondopasso.png)
+![description](tutorial/secondopasso.png)
