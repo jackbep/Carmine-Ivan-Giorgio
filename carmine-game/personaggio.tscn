@@ -3,7 +3,7 @@
 [ext_resource type="Script" uid="uid://de8onk8j3mdlw" path="res://CharacterBody2d.cs" id="1_ix5a4"]
 [ext_resource type="Script" uid="uid://nj0dmael622g" path="res://components/StatSheet.cs" id="2_stat"]
 [ext_resource type="Script" uid="uid://cbky60bbtppfm" path="res://components/VitalityComponent.cs" id="3_vital"]
-[ext_resource type="Texture2D" uid="uid://dlhqel8urfuf3" path="res://resources/sprites/maincharacter.png" id="4_sprite"]
+[ext_resource type="Texture2D" uid="uid://dlhqel8urfuf3" path="res://resources/sprites/sprites/maincharacter.png" id="4_sprite"]
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_idle_0"]
 atlas = ExtResource("4_sprite")
@@ -104,7 +104,7 @@ animations = [{
 }],
 "loop": 1,
 "name": &"walk",
-"speed": 10.0
+"speed": 40.0
 }]
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_epypp"]
