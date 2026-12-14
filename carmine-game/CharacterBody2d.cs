@@ -106,6 +106,10 @@ public partial class CharacterBody2d : CharacterBody2D
 	private float _speedBoostMultiplier = 1.0f;
 	private float _speedBoostTimer;
 
+	// Modificatori ambientali per bioma (gravita' e vento)
+	private float _externalGravityMultiplier = 1.0f;
+	private float _externalWindX;
+
 	public bool IsCrouching => _isCrouching;
 	public bool IsDashing => _dashTimer > 0f;
 	public bool IsInvulnerable => _dashTimer > 0f || _postDashGraceTimer > 0f;
@@ -149,9 +153,6 @@ public partial class CharacterBody2d : CharacterBody2D
 		_reloadTimer = null;
 	}
 
-	/// <summary>
-	/// Returns the player's centered <see cref="Camera2D"/>, creating and configuring it if needed.
-	/// </summary>
 	public Camera2D EnsureCamera()
 	{
 		if (_camera is null || !IsInstanceValid(_camera))
@@ -189,9 +190,6 @@ public partial class CharacterBody2d : CharacterBody2D
 		return _camera;
 	}
 
-	/// <summary>
-	/// Sets horizontal facing direction (+1 right, -1 left) and immediately refreshes the visual transform.
-	/// </summary>
 	public void SetFacingDirection(float direction)
 	{
 		if (Mathf.Abs(direction) <= 0.01f)
@@ -203,9 +201,6 @@ public partial class CharacterBody2d : CharacterBody2D
 		ApplyVisualTransform();
 	}
 
-	/// <summary>
-	/// Applicato continuamente dalle piattaforme Slow e Ice mentre il player ci cammina sopra.
-	/// </summary>
 	public void ApplySurfaceModifier(float speedMultiplier, float tractionMultiplier)
 	{
 		_surfaceSpeedMultiplier = Mathf.Max(0.05f, speedMultiplier);
@@ -213,18 +208,18 @@ public partial class CharacterBody2d : CharacterBody2D
 		_surfaceModifierTimer = SurfaceModifierGraceSeconds;
 	}
 
-	/// <summary>
-	/// Applicato dalle piattaforme SpeedBoost per aumentare la velocita per un certo tempo.
-	/// </summary>
 	public void ApplySpeedBoost(float speedMultiplier, float duration)
 	{
 		_speedBoostMultiplier = Mathf.Max(0.1f, speedMultiplier);
 		_speedBoostTimer = Mathf.Max(_speedBoostTimer, duration);
 	}
 
-	/// <summary>
-	/// Ripristina tutti i modificatori di movimento delle piattaforme (usato da LevelGenerator).
-	/// </summary>
+	public void SetLevelPhysicsModifiers(float gravityMultiplier, float windX)
+	{
+		_externalGravityMultiplier = Mathf.Clamp(gravityMultiplier, 0.35f, 2.0f);
+		_externalWindX = windX;
+	}
+
 	public void ResetMovementModifiers()
 	{
 		_surfaceSpeedMultiplier = 1.0f;
@@ -232,6 +227,8 @@ public partial class CharacterBody2d : CharacterBody2D
 		_surfaceModifierTimer = 0.0f;
 		_speedBoostMultiplier = 1.0f;
 		_speedBoostTimer = 0.0f;
+		_externalGravityMultiplier = 1.0f;
+		_externalWindX = 0.0f;
 	}
 
 	public override void _PhysicsProcess(double delta)
@@ -330,7 +327,7 @@ public partial class CharacterBody2d : CharacterBody2D
 			if (!onFloor)
 			{
 				float gravityScale = velocity.Y > 0f ? FallGravityMultiplier : 1.0f;
-				velocity += GetGravity() * gravityScale * dt;
+				velocity += GetGravity() * gravityScale * _externalGravityMultiplier * dt;
 				if (velocity.Y > MaxFallSpeed)
 				{
 					velocity.Y = MaxFallSpeed;
@@ -358,7 +355,6 @@ public partial class CharacterBody2d : CharacterBody2D
 				velocity.Y *= JumpCutMultiplier;
 			}
 
-			// Sprint sempre attivo quando non è accovacciato
 			float baseSpeed = _isCrouching ? CrouchSpeed : SprintSpeed;
 
 			float targetSpeed = baseSpeed * _surfaceSpeedMultiplier * _speedBoostMultiplier;
@@ -379,6 +375,11 @@ public partial class CharacterBody2d : CharacterBody2D
 			else
 			{
 				velocity.X = Mathf.MoveToward(velocity.X, 0f, friction * dt);
+			}
+
+			if (!onFloor && Mathf.Abs(_externalWindX) > 0.01f)
+			{
+				velocity.X += _externalWindX * dt;
 			}
 		}
 
