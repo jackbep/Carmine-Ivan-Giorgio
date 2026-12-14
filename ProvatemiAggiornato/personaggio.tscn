@@ -2,6 +2,8 @@
 
 [ext_resource type="Script" uid="uid://de8onk8j3mdlw" path="res://CharacterBody2d.cs" id="1_ix5a4"]
 
+[sub_resource type="PlaceholderTexture2D" id="PlaceholderTexture2D_ix5a4"]
+
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_epypp"]
 size = Vector2(16, 58)
 
@@ -9,14 +11,10 @@ size = Vector2(16, 58)
 script = ExtResource("1_ix5a4")
 
 [node name="Sprite2D" type="Sprite2D" parent="." unique_id=663768398]
-
-[node name="ColorRect" type="ColorRect" parent="." unique_id=1829668207]
-offset_left = 188.0
-offset_top = 158.0
-offset_right = 204.0
-offset_bottom = 216.0
+position = Vector2(196, 187)
+scale = Vector2(16.00002, 57.999992)
+texture = SubResource("PlaceholderTexture2D_ix5a4")
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1702540548]
-visible = false
 position = Vector2(196, 187)
 shape = SubResource("RectangleShape2D_epypp")
