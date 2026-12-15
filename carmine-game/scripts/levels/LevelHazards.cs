@@ -205,7 +205,7 @@ public partial class LevelGenerator
     private static bool RectHitsBox(Vector2 rectCenter, Vector2 rectHalf, Vector2 boxCenter, Vector2 boxHalf)
     {
         return Mathf.Abs(rectCenter.X - boxCenter.X) < rectHalf.X + boxHalf.X
-            && Mathf.Abs(rectCenter.Y - boxCenter.Y) < rectHalf.Y + boxHalf.Y;
+        && Mathf.Abs(rectCenter.Y - boxCenter.Y) < rectHalf.Y + boxHalf.Y;
     }
 
     private static bool SegmentHitsBox(Vector2 a, Vector2 b, Vector2 boxCenter, Vector2 boxHalf)
@@ -222,24 +222,24 @@ public partial class LevelGenerator
         return false;
     }
 
-    // ---- Scelta degli ostacoli per una piattaforma ---------------------------------------------------------
+    // ---- Scelta degli ostacoli per una piattaforma (frequenza ridotta) ------------------------------------
 
     private bool TrySpawnExtraObstacle(float platX, float platY, float width, bool isDeathRun, bool isLowerRoute, float dir, ref Xorshift64 rng)
     {
-        float bonusChance = _activeTwist is BiomeTwist.GravityAnomalies or BiomeTwist.CrimsonGauntlet ? 0.16f : 0f;
-        float chance = Mathf.Clamp(0.56f + 0.04f * _levelNumber + (isDeathRun ? 0.16f : 0f) + (isLowerRoute ? 0.08f : 0f) + bonusChance, 0f, 0.90f);
+        float bonusChance = _activeTwist is BiomeTwist.GravityAnomalies or BiomeTwist.CrimsonGauntlet ? 0.08f : 0f;
+        float chance = Mathf.Clamp(0.28f + 0.02f * _levelNumber + (isDeathRun ? 0.10f : 0f) + (isLowerRoute ? 0.04f : 0f) + bonusChance, 0f, 0.56f);
         if (rng.NextFloat() >= chance)
         {
             return false;
         }
 
         float surfaceY = platY - PlatformThickness * 0.5f;
-        float speedScale = isDeathRun || _activeTwist == BiomeTwist.CrimsonGauntlet ? 1.22f : 1f;
+        float speedScale = isDeathRun || _activeTwist == BiomeTwist.CrimsonGauntlet ? 1.18f : 1f;
 
         // 0=Pendolo, 1=Maglio, 2=Torretta, 3=Satelliti, 4=Mina, 5=Vortice Gravitazionale, 6=Raggio Spazzatore
         int kind = _activeTwist == BiomeTwist.GravityAnomalies && rng.NextFloat() < 0.42f
-            ? 5
-            : rng.RangeInt(0, 7);
+        ? 5
+        : rng.RangeInt(0, 7);
 
         if ((kind == 0 && width < 165f)
             || (kind == 1 && width < 150f)
@@ -281,7 +281,7 @@ public partial class LevelGenerator
                 break;
         }
 
-        if (kind != 2 && rng.NextFloat() < 0.45f)
+        if (kind != 2 && rng.NextFloat() < 0.52f)
         {
             float orbY = kind == 5 ? surfaceY - 64f : surfaceY - 18f;
             SpawnOrb(new Vector2(platX, orbY));
@@ -292,7 +292,7 @@ public partial class LevelGenerator
 
     private void TrySpawnTowerHazard(float platX, float platY, float width, ref Xorshift64 rng)
     {
-        float chance = Mathf.Clamp(0.42f + 0.03f * _levelNumber, 0f, 0.78f);
+        float chance = Mathf.Clamp(0.20f + 0.015f * _levelNumber, 0f, 0.44f);
         if (rng.NextFloat() >= chance)
         {
             return;
@@ -612,19 +612,19 @@ public partial class LevelGenerator
         }
 
         bool storm = _currentMode == StageMode.DeathRun
-            || _activeTwist == BiomeTwist.MeteorStorm
-            || (_levelNumber >= 3 && rng.NextFloat() < 0.45f);
+        || _activeTwist == BiomeTwist.MeteorStorm
+        || (_levelNumber >= 3 && rng.NextFloat() < 0.30f);
         if (!storm)
         {
             return;
         }
 
         _meteorsEnabled = true;
-        _meteorTelegraph = _currentMode == StageMode.DeathRun ? 0.95f : 1.15f;
+        _meteorTelegraph = _currentMode == StageMode.DeathRun ? 1.05f : 1.25f;
         _meteorInterval = _currentMode == StageMode.DeathRun
-            ? Mathf.Max(1.6f, 2.6f - 0.08f * _levelNumber)
-            : Mathf.Max(2.3f, 4.0f - 0.12f * _levelNumber);
-        _meteorTimer = 3.2f;
+        ? Mathf.Max(2.2f, 3.2f - 0.08f * _levelNumber)
+        : Mathf.Max(2.8f, 4.6f - 0.12f * _levelNumber);
+        _meteorTimer = 3.8f;
 
         _meteorLayer = new Node2D { ZIndex = 8 };
         _meteorLayer.Draw += DrawMeteors;
@@ -663,10 +663,15 @@ public partial class LevelGenerator
             return;
         }
 
+        if (!Player.IsInsideTree() || !_container.IsInsideTree())
+        {
+            return;
+        }
+
         _playerHitCenter = _container.ToLocal(Player.GlobalPosition + _bodyOffset);
         float activeHalfH = Player is CharacterBody2d { IsCrouching: true }
-            ? Mathf.Max(6f, (_halfHeight - 4f) * 0.55f)
-            : Mathf.Max(8f, _halfHeight - 4f);
+        ? Mathf.Max(6f, (_halfHeight - 4f) * 0.55f)
+        : Mathf.Max(8f, _halfHeight - 4f);
         _playerHitHalf = new Vector2(PlayerHitHalfWidth, activeHalfH);
 
         UpdatePendulums(dt);
@@ -904,7 +909,7 @@ public partial class LevelGenerator
         }
     }
 
-private void UpdateGravityWells(float dt)
+    private void UpdateGravityWells(float dt)
     {
         for (int i = 0; i < _gravityWells.Count; i++)
         {
@@ -922,7 +927,6 @@ private void UpdateGravityWells(float dt)
                 Vector2 dir = toCenter / dist;
                 Vector2 force = dir * (w.Strength * curve);
 
-                // Se attrae e il player e' a terra, aggiungi una leggera spinta verso l'alto per staccarlo dal suolo
                 if (w.Strength > 0f && Player.IsOnFloor())
                 {
                     force.Y -= w.Strength * 0.38f * norm;
@@ -930,14 +934,13 @@ private void UpdateGravityWells(float dt)
 
                 Player.Velocity += force * dt;
 
-                // Riduce temporaneamente il grip a terra mentre sei dentro il vortice
                 if (Player is CharacterBody2d playerBody)
                 {
                     playerBody.ApplySurfaceModifier(0.75f, 0.25f);
                 }
             }
         }
-}
+    }
 
     private void UpdateSweepers(float dt)
     {
@@ -989,8 +992,8 @@ private void UpdateGravityWells(float dt)
                 }
 
                 bool inColumn = Mathf.Abs(_playerHitCenter.X - m.X) < 22f + _playerHitHalf.X
-                    && _playerHitCenter.Y + _playerHitHalf.Y > m.GroundY - 720f
-                    && _playerHitCenter.Y - _playerHitHalf.Y < m.GroundY + 8f;
+                && _playerHitCenter.Y + _playerHitHalf.Y > m.GroundY - 720f
+                && _playerHitCenter.Y - _playerHitHalf.Y < m.GroundY + 8f;
                 if (inColumn)
                 {
                     ApplyHazardHit("METEORA!");
