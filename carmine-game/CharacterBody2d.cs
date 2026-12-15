@@ -238,10 +238,10 @@ public partial class CharacterBody2d : CharacterBody2D
 
 		_camera.Position = _baseCollisionPosition;
 		_camera.AnchorMode = Camera2D.AnchorModeEnum.DragCenter;
+		_camera.ProcessCallback = Camera2D.Camera2DProcessCallback.Physics;
 		_camera.DragHorizontalEnabled = false;
 		_camera.DragVerticalEnabled = false;
-		_camera.PositionSmoothingEnabled = true;
-		_camera.PositionSmoothingSpeed = CameraSmoothingSpeed;
+		_camera.PositionSmoothingEnabled = false;
 		_camera.LimitSmoothed = false;
 		_camera.LimitLeft = -UnconstrainedCameraLimit;
 		_camera.LimitTop = -UnconstrainedCameraLimit;
