@@ -15,8 +15,8 @@ public partial class LevelGenerator
     private const int MaxMeteors = 3;
     private const float SentryAimTime = 0.65f;
     private const float SentryBoltSpeed = 620f;
-    private const float MineTriggerRadius = 46f;
-    private const float MineBlastRadius = 78f;
+    private const float MineTriggerRadius = 58f;
+    private const float MineBlastRadius = 96f;
 
     private enum BiomeTwist
     {
@@ -205,7 +205,7 @@ public partial class LevelGenerator
     private static bool RectHitsBox(Vector2 rectCenter, Vector2 rectHalf, Vector2 boxCenter, Vector2 boxHalf)
     {
         return Mathf.Abs(rectCenter.X - boxCenter.X) < rectHalf.X + boxHalf.X
-        && Mathf.Abs(rectCenter.Y - boxCenter.Y) < rectHalf.Y + boxHalf.Y;
+            && Mathf.Abs(rectCenter.Y - boxCenter.Y) < rectHalf.Y + boxHalf.Y;
     }
 
     private static bool SegmentHitsBox(Vector2 a, Vector2 b, Vector2 boxCenter, Vector2 boxHalf)
@@ -222,12 +222,12 @@ public partial class LevelGenerator
         return false;
     }
 
-    // ---- Scelta degli ostacoli per una piattaforma (frequenza ridotta) ------------------------------------
+    // ---- Scelta degli ostacoli per gli slot del pavimento --------------------------------------------------
 
     private bool TrySpawnExtraObstacle(float platX, float platY, float width, bool isDeathRun, bool isLowerRoute, float dir, ref Xorshift64 rng)
     {
-        float bonusChance = _activeTwist is BiomeTwist.GravityAnomalies or BiomeTwist.CrimsonGauntlet ? 0.08f : 0f;
-        float chance = Mathf.Clamp(0.28f + 0.02f * _levelNumber + (isDeathRun ? 0.10f : 0f) + (isLowerRoute ? 0.04f : 0f) + bonusChance, 0f, 0.56f);
+        float bonusChance = _activeTwist is BiomeTwist.GravityAnomalies or BiomeTwist.CrimsonGauntlet ? 0.12f : 0f;
+        float chance = Mathf.Clamp(0.54f + 0.025f * _levelNumber + (isDeathRun ? 0.14f : 0f) + (isLowerRoute ? 0.06f : 0f) + bonusChance, 0f, 0.80f);
         if (rng.NextFloat() >= chance)
         {
             return false;
@@ -238,19 +238,19 @@ public partial class LevelGenerator
 
         // 0=Pendolo, 1=Maglio, 2=Torretta, 3=Satelliti, 4=Mina, 5=Vortice Gravitazionale, 6=Raggio Spazzatore
         int kind = _activeTwist == BiomeTwist.GravityAnomalies && rng.NextFloat() < 0.42f
-        ? 5
-        : rng.RangeInt(0, 7);
+            ? 5
+            : rng.RangeInt(0, 7);
 
-        if ((kind == 0 && width < 165f)
-            || (kind == 1 && width < 150f)
-            || (kind == 2 && (width < 195f || _levelNumber < 2))
-            || (kind == 3 && width < 160f)
-            || (kind == 6 && width < 170f))
+        if ((kind == 0 && width < 155f)
+            || (kind == 1 && width < 145f)
+            || (kind == 2 && (width < 180f || _levelNumber < 2))
+            || (kind == 3 && width < 155f)
+            || (kind == 6 && width < 160f))
         {
             kind = rng.NextFloat() < 0.45f ? 5 : 4;
         }
 
-        if (kind == 4 && width < 135f)
+        if (kind == 4 && width < 130f)
         {
             return false;
         }
@@ -258,32 +258,32 @@ public partial class LevelGenerator
         switch (kind)
         {
             case 0:
-                SpawnPendulum(platX, surfaceY, rng.Range(96f, 128f), rng.Range(1.5f, 2.2f) * speedScale, rng.Range(0f, Mathf.Tau));
+                SpawnPendulum(platX, surfaceY, rng.Range(104f, 134f), rng.Range(1.5f, 2.2f) * speedScale, rng.Range(0f, Mathf.Tau));
                 break;
             case 1:
-                SpawnCrusher(platX + rng.Range(-0.18f, 0.18f) * width, surfaceY, rng.Range(2.3f, 3.0f) / speedScale, rng.Range(0f, 2.5f));
+                SpawnCrusher(platX + rng.Range(-0.14f, 0.14f) * width, surfaceY, rng.Range(2.3f, 3.0f) / speedScale, rng.Range(0f, 2.5f));
                 break;
             case 2:
-                SpawnSentry(platX + dir * (width * 0.5f - 18f), surfaceY, -dir, rng.Range(2.4f, 3.1f) / speedScale, rng.Range(0f, 2f), width * 1.15f);
+                SpawnSentry(platX + dir * (width * 0.35f), surfaceY, -dir, rng.Range(2.4f, 3.1f) / speedScale, rng.Range(0f, 2f), Mathf.Min(390f, width * 1.35f));
                 break;
             case 3:
-                SpawnOrbiters(platX, surfaceY - 46f, Mathf.Min(56f, width * 0.32f), (rng.NextFloat() < 0.5f ? -1f : 1f) * rng.Range(2.0f, 2.8f) * speedScale, _levelNumber >= 5 ? 3 : 2);
+                SpawnOrbiters(platX, surfaceY - 58f, Mathf.Min(68f, width * 0.34f), (rng.NextFloat() < 0.5f ? -1f : 1f) * rng.Range(2.0f, 2.8f) * speedScale, _levelNumber >= 5 ? 3 : 2);
                 break;
             case 5:
                 bool repulsor = rng.NextFloat() < 0.45f;
-                SpawnGravityWell(platX, surfaceY - 58f, rng.Range(145f, 185f), repulsor ? -2200f : 2100f);
+                SpawnGravityWell(platX, surfaceY - 68f, rng.Range(165f, 210f), repulsor ? -2200f : 2100f);
                 break;
             case 6:
-                SpawnSweeperBeam(platX, surfaceY, Mathf.Min(92f, width * 0.44f), rng.Range(1.7f, 2.4f) * speedScale, rng.Range(0f, Mathf.Tau));
+                SpawnSweeperBeam(platX, surfaceY, Mathf.Min(115f, width * 0.46f), rng.Range(1.7f, 2.4f) * speedScale, rng.Range(0f, Mathf.Tau));
                 break;
             default:
-                SpawnMine(platX + rng.Range(-0.18f, 0.18f) * width, surfaceY);
+                SpawnMine(platX + rng.Range(-0.14f, 0.14f) * width, surfaceY);
                 break;
         }
 
-        if (kind != 2 && rng.NextFloat() < 0.52f)
+        if (kind != 2 && rng.NextFloat() < 0.45f)
         {
-            float orbY = kind == 5 ? surfaceY - 64f : surfaceY - 18f;
+            float orbY = kind == 5 ? surfaceY - 72f : surfaceY - 24f;
             SpawnOrb(new Vector2(platX, orbY));
         }
 
@@ -302,20 +302,20 @@ public partial class LevelGenerator
         int roll = rng.RangeInt(0, 3);
         if (roll == 0)
         {
-            SpawnGravityWell(platX, surfaceY - 56f, 82f, rng.NextFloat() < 0.5f ? 390f : -420f);
+            SpawnGravityWell(platX, surfaceY - 64f, 96f, rng.NextFloat() < 0.5f ? 390f : -420f);
         }
         else if (roll == 1 && width >= 175f)
         {
-            SpawnOrbiters(platX, surfaceY - 40f, 44f, (rng.NextFloat() < 0.5f ? -1f : 1f) * 2.2f, 2);
+            SpawnOrbiters(platX, surfaceY - 52f, 56f, (rng.NextFloat() < 0.5f ? -1f : 1f) * 2.2f, 2);
         }
         else if (width >= 190f)
         {
             float side = rng.NextFloat() < 0.5f ? 1f : -1f;
-            SpawnSentry(platX + side * (width * 0.5f - 16f), surfaceY, -side, 2.7f, rng.Range(0f, 2f), width * 0.85f);
+            SpawnSentry(platX + side * (width * 0.5f - 18f), surfaceY, -side, 2.7f, rng.Range(0f, 2f), width * 0.85f);
         }
     }
 
-    // ---- Creazione ------------------------------------------------------------------------------------------
+    // ---- Creazione (ingranditi per alta leggibilita' in corsa) ----------------------------------------------
 
     private void SpawnPendulum(float x, float surfaceY, float length, float omega, float phase)
     {
@@ -324,7 +324,7 @@ public partial class LevelGenerator
             return;
         }
 
-        var node = new Node2D { Position = new Vector2(x, surfaceY - length - 16f), ZIndex = 1 };
+        var node = new Node2D { Position = new Vector2(x, surfaceY - length - 20f), ZIndex = 1 };
         var p = new PendulumHazard
         {
             Node = node,
@@ -332,22 +332,22 @@ public partial class LevelGenerator
             MaxAngle = 1.0f,
             Omega = omega,
             Phase = phase,
-            BallRadius = 13f
+            BallRadius = 18f
         };
         p.Ball = new Vector2(0f, length);
 
         node.Draw += () =>
         {
             Color hazard = _palette.Hazard;
-            node.DrawLine(new Vector2(0f, -34f), Vector2.Zero, new Color(1f, 1f, 1f, 0.16f), 2f);
-            node.DrawLine(Vector2.Zero, p.Ball, new Color(1f, 1f, 1f, 0.38f), 2f);
-            node.DrawCircle(Vector2.Zero, 4f, _palette.PlatformBorder);
+            node.DrawLine(new Vector2(0f, -42f), Vector2.Zero, new Color(1f, 1f, 1f, 0.22f), 2.5f);
+            node.DrawLine(Vector2.Zero, p.Ball, new Color(1f, 1f, 1f, 0.45f), 3f);
+            node.DrawCircle(Vector2.Zero, 6f, _palette.PlatformBorder);
             node.DrawCircle(p.Ball, p.BallRadius, _palette.PlatformFill);
-            node.DrawArc(p.Ball, p.BallRadius, 0f, Mathf.Tau, 20, hazard, 2f);
+            node.DrawArc(p.Ball, p.BallRadius, 0f, Mathf.Tau, 24, hazard, 3f);
             for (int i = 0; i < 8; i++)
             {
                 Vector2 d = Vector2.FromAngle(p.Angle * 2f + i * (Mathf.Tau / 8f));
-                node.DrawLine(p.Ball + d * (p.BallRadius - 1f), p.Ball + d * (p.BallRadius + 6f), hazard, 2f);
+                node.DrawLine(p.Ball + d * (p.BallRadius - 1f), p.Ball + d * (p.BallRadius + 9f), hazard, 2.5f);
             }
         };
 
@@ -366,9 +366,9 @@ public partial class LevelGenerator
         var c = new CrusherHazard
         {
             Node = node,
-            HalfWidth = 34f,
-            Height = 26f,
-            Hover = 132f,
+            HalfWidth = 44f,
+            Height = 34f,
+            Hover = 152f,
             Cycle = cycle,
             Time = phase
         };
@@ -381,19 +381,19 @@ public partial class LevelGenerator
             float hh = c.Height * 0.5f;
             float cx = c.Shake;
 
-            node.DrawLine(new Vector2(-hw, -c.Hover - 70f), new Vector2(-hw, 0f), new Color(1f, 1f, 1f, 0.1f), 1f);
-            node.DrawLine(new Vector2(hw, -c.Hover - 70f), new Vector2(hw, 0f), new Color(1f, 1f, 1f, 0.1f), 1f);
+            node.DrawLine(new Vector2(-hw, -c.Hover - 80f), new Vector2(-hw, 0f), new Color(1f, 1f, 1f, 0.14f), 1.5f);
+            node.DrawLine(new Vector2(hw, -c.Hover - 80f), new Vector2(hw, 0f), new Color(1f, 1f, 1f, 0.14f), 1.5f);
             if (c.Warning || c.Danger)
             {
-                float a = c.Danger ? 0.5f : 0.22f + 0.2f * Mathf.Sin(c.Time * 40f);
-                node.DrawRect(new Rect2(-hw, -3f, hw * 2f, 3f), new Color(hazard, a));
+                float a = c.Danger ? 0.58f : 0.25f + 0.22f * Mathf.Sin(c.Time * 40f);
+                node.DrawRect(new Rect2(-hw, -4f, hw * 2f, 4f), new Color(hazard, a));
             }
 
             node.DrawRect(new Rect2(cx - hw, c.SlabY - hh, hw * 2f, hh * 2f), _palette.PlatformFill);
-            node.DrawRect(new Rect2(cx - hw, c.SlabY - hh, hw * 2f, hh * 2f), hazard, false, 2f);
-            for (float sx = -hw + 8f; sx < hw - 4f; sx += 12f)
+            node.DrawRect(new Rect2(cx - hw, c.SlabY - hh, hw * 2f, hh * 2f), hazard, false, 2.5f);
+            for (float sx = -hw + 9f; sx < hw - 5f; sx += 14f)
             {
-                node.DrawLine(new Vector2(cx + sx, c.SlabY + hh), new Vector2(cx + sx, c.SlabY + hh + 8f), hazard, 2f);
+                node.DrawLine(new Vector2(cx + sx, c.SlabY + hh), new Vector2(cx + sx, c.SlabY + hh + 11f), hazard, 2.5f);
             }
         };
 
@@ -421,24 +421,24 @@ public partial class LevelGenerator
         node.Draw += () =>
         {
             Color hazard = _palette.Hazard;
-            node.DrawRect(new Rect2(-8f, -24f, 16f, 24f), _palette.PlatformFill);
-            node.DrawRect(new Rect2(-8f, -24f, 16f, 24f), _palette.PlatformBorder, false, 1f);
-            node.DrawLine(new Vector2(0f, -22f), new Vector2(s.Dir * 16f, -22f), hazard, 4f);
-            node.DrawCircle(new Vector2(0f, -12f), 3f, s.Aiming ? hazard : new Color(hazard, 0.35f));
+            node.DrawRect(new Rect2(-11f, -32f, 22f, 32f), _palette.PlatformFill);
+            node.DrawRect(new Rect2(-11f, -32f, 22f, 32f), _palette.PlatformBorder, false, 1.5f);
+            node.DrawLine(new Vector2(0f, -28f), new Vector2(s.Dir * 22f, -28f), hazard, 5f);
+            node.DrawCircle(new Vector2(0f, -16f), 4f, s.Aiming ? hazard : new Color(hazard, 0.4f));
 
             if (s.Aiming)
             {
-                float a = 0.25f + 0.4f * (0.5f + 0.5f * Mathf.Sin(s.Time * 30f));
-                for (float d = 20f; d < s.Range; d += 18f)
+                float a = 0.30f + 0.45f * (0.5f + 0.5f * Mathf.Sin(s.Time * 30f));
+                for (float d = 24f; d < s.Range; d += 20f)
                 {
-                    node.DrawLine(new Vector2(s.Dir * d, -22f), new Vector2(s.Dir * (d + 9f), -22f), new Color(hazard, a), 1.5f);
+                    node.DrawLine(new Vector2(s.Dir * d, -28f), new Vector2(s.Dir * (d + 10f), -28f), new Color(hazard, a), 2f);
                 }
             }
 
             if (s.BoltActive)
             {
-                node.DrawCircle(new Vector2(s.BoltX, -22f), 5f, hazard);
-                node.DrawLine(new Vector2(s.BoltX, -22f), new Vector2(s.BoltX - s.Dir * 18f, -22f), new Color(hazard, 0.5f), 3f);
+                node.DrawCircle(new Vector2(s.BoltX, -28f), 7.5f, hazard);
+                node.DrawLine(new Vector2(s.BoltX, -28f), new Vector2(s.BoltX - s.Dir * 24f, -28f), new Color(hazard, 0.55f), 4.5f);
             }
         };
 
@@ -459,18 +459,18 @@ public partial class LevelGenerator
         node.Draw += () =>
         {
             Color hazard = _palette.Hazard;
-            node.DrawArc(Vector2.Zero, o.Radius, 0f, Mathf.Tau, 40, new Color(hazard, 0.14f), 1f);
-            node.DrawCircle(Vector2.Zero, 3f, new Color(hazard, 0.6f));
+            node.DrawArc(Vector2.Zero, o.Radius, 0f, Mathf.Tau, 44, new Color(hazard, 0.18f), 1.5f);
+            node.DrawCircle(Vector2.Zero, 5f, new Color(hazard, 0.7f));
             for (int i = 0; i < o.Count; i++)
             {
                 float a = o.Angle + i * (Mathf.Tau / o.Count);
                 Vector2 p = Vector2.FromAngle(a) * o.Radius;
-                node.DrawCircle(p, 8f, _palette.PlatformFill);
-                node.DrawArc(p, 8f, 0f, Mathf.Tau, 14, hazard, 2f);
+                node.DrawCircle(p, 11.5f, _palette.PlatformFill);
+                node.DrawArc(p, 11.5f, 0f, Mathf.Tau, 18, hazard, 2.5f);
                 for (int k = 0; k < 4; k++)
                 {
                     Vector2 d = Vector2.FromAngle(a * 3f + k * (Mathf.Pi * 0.5f));
-                    node.DrawLine(p + d * 7f, p + d * 12f, hazard, 2f);
+                    node.DrawLine(p + d * 10f, p + d * 16f, hazard, 2.5f);
                 }
             }
         };
@@ -495,28 +495,28 @@ public partial class LevelGenerator
             switch (m.State)
             {
                 case 0:
-                    node.DrawArc(Vector2.Zero, MineTriggerRadius, Mathf.Pi, Mathf.Tau, 24, new Color(hazard, 0.12f), 1f);
+                    node.DrawArc(Vector2.Zero, MineTriggerRadius, Mathf.Pi, Mathf.Tau, 28, new Color(hazard, 0.16f), 1.5f);
                     break;
                 case 1:
                 {
                     float pulse = 0.5f + 0.5f * Mathf.Sin(m.Age * (14f + m.Age * 22f));
-                    node.DrawArc(Vector2.Zero, MineBlastRadius * (0.55f + 0.45f * pulse), Mathf.Pi, Mathf.Tau, 28, new Color(hazard, 0.35f + 0.4f * pulse), 2f);
+                    node.DrawArc(Vector2.Zero, MineBlastRadius * (0.55f + 0.45f * pulse), Mathf.Pi, Mathf.Tau, 32, new Color(hazard, 0.40f + 0.4f * pulse), 2.5f);
                     break;
                 }
                 case 2:
                 {
                     float u = Mathf.Clamp(m.Age / 0.3f, 0f, 1f);
-                    node.DrawCircle(new Vector2(0f, -6f), MineBlastRadius * u, new Color(hazard, 0.35f * (1f - u)));
-                    node.DrawArc(new Vector2(0f, -6f), MineBlastRadius * u, 0f, Mathf.Tau, 32, new Color(1f, 1f, 1f, 1f - u), 3f);
+                    node.DrawCircle(new Vector2(0f, -8f), MineBlastRadius * u, new Color(hazard, 0.38f * (1f - u)));
+                    node.DrawArc(new Vector2(0f, -8f), MineBlastRadius * u, 0f, Mathf.Tau, 36, new Color(1f, 1f, 1f, 1f - u), 3.5f);
                     return;
                 }
             }
 
             bool lit = m.State == 1 && ((int)(m.Age * (14f + m.Age * 22f) / Mathf.Pi) & 1) == 0;
             Color body = m.State == 3 ? new Color(_palette.PlatformBorder, 0.6f) : _palette.PlatformFill;
-            node.DrawArc(Vector2.Zero, 10f, Mathf.Pi, Mathf.Tau, 12, hazard, 3f);
-            node.DrawRect(new Rect2(-10f, -3f, 20f, 3f), body);
-            node.DrawCircle(new Vector2(0f, -10f), 2.5f, lit ? Colors.White : new Color(hazard, m.State == 3 ? 0.2f : 0.9f));
+            node.DrawArc(Vector2.Zero, 14f, Mathf.Pi, Mathf.Tau, 16, hazard, 3.5f);
+            node.DrawRect(new Rect2(-14f, -4f, 28f, 4f), body);
+            node.DrawCircle(new Vector2(0f, -14f), 3.5f, lit ? Colors.White : new Color(hazard, m.State == 3 ? 0.25f : 0.95f));
         };
 
         _container.AddChild(node);
@@ -545,10 +545,10 @@ public partial class LevelGenerator
         {
             float t = Mathf.PosMod(well.PulsePhase, 1f);
             float ringU = attract ? (1f - t) : t;
-            node.DrawArc(Vector2.Zero, well.Radius, 0f, Mathf.Tau, 36, new Color(coreColor, 0.16f), 1f);
-            node.DrawArc(Vector2.Zero, well.Radius * ringU, 0f, Mathf.Tau, 32, new Color(coreColor, 0.45f * (1f - t)), 2f);
-            node.DrawCircle(Vector2.Zero, 7f, _palette.PlatformFill);
-            node.DrawArc(Vector2.Zero, 7f, 0f, Mathf.Tau, 16, coreColor, 2f);
+            node.DrawArc(Vector2.Zero, well.Radius, 0f, Mathf.Tau, 40, new Color(coreColor, 0.22f), 1.8f);
+            node.DrawArc(Vector2.Zero, well.Radius * ringU, 0f, Mathf.Tau, 36, new Color(coreColor, 0.52f * (1f - t)), 2.8f);
+            node.DrawCircle(Vector2.Zero, 11f, _palette.PlatformFill);
+            node.DrawArc(Vector2.Zero, 11f, 0f, Mathf.Tau, 20, coreColor, 2.5f);
         };
 
         _container.AddChild(node);
@@ -562,7 +562,7 @@ public partial class LevelGenerator
             return;
         }
 
-        var node = new Node2D { Position = new Vector2(x, surfaceY - 4f), ZIndex = 1 };
+        var node = new Node2D { Position = new Vector2(x, surfaceY - 5f), ZIndex = 1 };
         var sw = new SweeperBeamHazard
         {
             Node = node,
@@ -576,11 +576,11 @@ public partial class LevelGenerator
         node.Draw += () =>
         {
             Color hazard = _palette.Hazard;
-            node.DrawArc(Vector2.Zero, sw.Length, Mathf.Pi, Mathf.Tau, 32, new Color(hazard, 0.12f), 1f);
-            node.DrawCircle(Vector2.Zero, 6f, _palette.PlatformFill);
-            node.DrawArc(Vector2.Zero, 6f, 0f, Mathf.Tau, 14, hazard, 2f);
-            node.DrawLine(Vector2.Zero, sw.Tip, new Color(hazard, 0.35f), 6f);
-            node.DrawLine(Vector2.Zero, sw.Tip, Colors.White, 2f);
+            node.DrawArc(Vector2.Zero, sw.Length, Mathf.Pi, Mathf.Tau, 36, new Color(hazard, 0.16f), 1.5f);
+            node.DrawCircle(Vector2.Zero, 9f, _palette.PlatformFill);
+            node.DrawArc(Vector2.Zero, 9f, 0f, Mathf.Tau, 18, hazard, 2.5f);
+            node.DrawLine(Vector2.Zero, sw.Tip, new Color(hazard, 0.40f), 9f);
+            node.DrawLine(Vector2.Zero, sw.Tip, Colors.White, 3.5f);
         };
 
         _container.AddChild(node);
@@ -597,7 +597,6 @@ public partial class LevelGenerator
             return;
         }
 
-        // In modalita' LaserChase attiva il muro laser inseguitore invece delle meteore
         if (_currentMode == StageMode.LaserChase)
         {
             _chaseActive = true;
@@ -612,8 +611,8 @@ public partial class LevelGenerator
         }
 
         bool storm = _currentMode == StageMode.DeathRun
-        || _activeTwist == BiomeTwist.MeteorStorm
-        || (_levelNumber >= 3 && rng.NextFloat() < 0.30f);
+            || _activeTwist == BiomeTwist.MeteorStorm
+            || (_levelNumber >= 3 && rng.NextFloat() < 0.30f);
         if (!storm)
         {
             return;
@@ -622,8 +621,8 @@ public partial class LevelGenerator
         _meteorsEnabled = true;
         _meteorTelegraph = _currentMode == StageMode.DeathRun ? 1.05f : 1.25f;
         _meteorInterval = _currentMode == StageMode.DeathRun
-        ? Mathf.Max(2.2f, 3.2f - 0.08f * _levelNumber)
-        : Mathf.Max(2.8f, 4.6f - 0.12f * _levelNumber);
+            ? Mathf.Max(2.2f, 3.2f - 0.08f * _levelNumber)
+            : Mathf.Max(2.8f, 4.6f - 0.12f * _levelNumber);
         _meteorTimer = 3.8f;
 
         _meteorLayer = new Node2D { ZIndex = 8 };
@@ -648,7 +647,7 @@ public partial class LevelGenerator
         _chaseWallNode = null;
     }
 
-    // ---- Aggiornamento per frame fisico (nessuna allocazione) -------------------------------------------------
+    // ---- Aggiornamento per frame fisico ---------------------------------------------------------------------
 
     private void UpdateExtraHazards(float dt)
     {
@@ -670,8 +669,8 @@ public partial class LevelGenerator
 
         _playerHitCenter = _container.ToLocal(Player.GlobalPosition + _bodyOffset);
         float activeHalfH = Player is CharacterBody2d { IsCrouching: true }
-        ? Mathf.Max(6f, (_halfHeight - 4f) * 0.55f)
-        : Mathf.Max(8f, _halfHeight - 4f);
+            ? Mathf.Max(6f, (_halfHeight - 4f) * 0.55f)
+            : Mathf.Max(8f, _halfHeight - 4f);
         _playerHitHalf = new Vector2(PlayerHitHalfWidth, activeHalfH);
 
         UpdatePendulums(dt);
@@ -696,7 +695,6 @@ public partial class LevelGenerator
 
         if (!_inGoalSafeZone)
         {
-            // Se il player e' molto avanti, il muro accelera leggermente (rubber-banding leggero)
             float gap = _playerHitCenter.X - _chaseX;
             float speed = gap > 420f ? _chaseSpeed * 1.25f : _chaseSpeed;
             _chaseX += speed * dt;
@@ -764,7 +762,7 @@ public partial class LevelGenerator
 
             c.Warning = t >= 0.5f && t < 0.72f;
             c.Danger = t >= 0.73f && t < 0.90f;
-            c.Shake = c.Warning ? Mathf.Sin(c.Time * 70f) * 2f : 0f;
+            c.Shake = c.Warning ? Mathf.Sin(c.Time * 70f) * 2.5f : 0f;
 
             if (t < 0.72f)
             {
@@ -786,7 +784,7 @@ public partial class LevelGenerator
 
             c.Node.QueueRedraw();
 
-            if (c.Danger && RectHitsBox(c.Node.Position + new Vector2(0f, c.SlabY + 4f), new Vector2(c.HalfWidth, c.Height * 0.5f + 5f), _playerHitCenter, _playerHitHalf))
+            if (c.Danger && RectHitsBox(c.Node.Position + new Vector2(0f, c.SlabY + 5f), new Vector2(c.HalfWidth, c.Height * 0.5f + 6f), _playerHitCenter, _playerHitHalf))
             {
                 ApplyHazardHit("MAGLIO!");
             }
@@ -803,7 +801,7 @@ public partial class LevelGenerator
             {
                 s.Time -= s.Cycle;
                 s.BoltActive = true;
-                s.BoltX = s.Dir * 16f;
+                s.BoltX = s.Dir * 22f;
             }
 
             s.Aiming = !s.BoltActive && s.Time >= s.Cycle - SentryAimTime;
@@ -815,7 +813,7 @@ public partial class LevelGenerator
                 {
                     s.BoltActive = false;
                 }
-                else if (RectHitsBox(s.Node.Position + new Vector2(s.BoltX, -22f), new Vector2(7f, 5f), _playerHitCenter, _playerHitHalf))
+                else if (RectHitsBox(s.Node.Position + new Vector2(s.BoltX, -28f), new Vector2(10f, 7f), _playerHitCenter, _playerHitHalf))
                 {
                     s.BoltActive = false;
                     ApplyHazardHit("CECCHINO!");
@@ -837,7 +835,7 @@ public partial class LevelGenerator
             for (int k = 0; k < o.Count; k++)
             {
                 Vector2 p = o.Node.Position + Vector2.FromAngle(o.Angle + k * (Mathf.Tau / o.Count)) * o.Radius;
-                if (CircleHitsBox(p, 9f, _playerHitCenter, _playerHitHalf))
+                if (CircleHitsBox(p, 12f, _playerHitCenter, _playerHitHalf))
                 {
                     ApplyHazardHit("SATELLITE!");
                     break;
@@ -851,7 +849,7 @@ public partial class LevelGenerator
         for (int i = 0; i < _mines.Count; i++)
         {
             MineHazard m = _mines[i];
-            Vector2 center = m.Node.Position + new Vector2(0f, -6f);
+            Vector2 center = m.Node.Position + new Vector2(0f, -8f);
             m.Age += dt;
 
             switch (m.State)
@@ -922,7 +920,7 @@ public partial class LevelGenerator
             if (distSq > 9f && distSq < w.Radius * w.Radius && Player is not null)
             {
                 float dist = Mathf.Sqrt(distSq);
-                float norm = 1f - (dist / w.Radius); // 0 sul bordo, 1 al centro
+                float norm = 1f - (dist / w.Radius);
                 float curve = 0.35f + 0.65f * norm;
                 Vector2 dir = toCenter / dist;
                 Vector2 force = dir * (w.Strength * curve);
@@ -991,9 +989,9 @@ public partial class LevelGenerator
                     TriggerCameraShake(8f, 0.25f);
                 }
 
-                bool inColumn = Mathf.Abs(_playerHitCenter.X - m.X) < 22f + _playerHitHalf.X
-                && _playerHitCenter.Y + _playerHitHalf.Y > m.GroundY - 720f
-                && _playerHitCenter.Y - _playerHitHalf.Y < m.GroundY + 8f;
+                bool inColumn = Mathf.Abs(_playerHitCenter.X - m.X) < 30f + _playerHitHalf.X
+                    && _playerHitCenter.Y + _playerHitHalf.Y > m.GroundY - 720f
+                    && _playerHitCenter.Y - _playerHitHalf.Y < m.GroundY + 8f;
                 if (inColumn)
                 {
                     ApplyHazardHit("METEORA!");
@@ -1051,22 +1049,22 @@ public partial class LevelGenerator
             {
                 float u = m.Age / _meteorTelegraph;
                 float pulse = 0.5f + 0.5f * Mathf.Sin(m.Age * 18f);
-                Color warn = new(WarningAmber, 0.3f + 0.5f * u);
-                _meteorLayer.DrawArc(new Vector2(m.X, m.GroundY), Mathf.Lerp(46f, 18f, u), 0f, Mathf.Tau, 28, warn, 2f);
-                _meteorLayer.DrawLine(new Vector2(m.X - 22f, top), new Vector2(m.X - 22f, m.GroundY), new Color(WarningAmber, 0.08f + 0.1f * pulse), 1f);
-                _meteorLayer.DrawLine(new Vector2(m.X + 22f, top), new Vector2(m.X + 22f, m.GroundY), new Color(WarningAmber, 0.08f + 0.1f * pulse), 1f);
+                Color warn = new(WarningAmber, 0.35f + 0.5f * u);
+                _meteorLayer.DrawArc(new Vector2(m.X, m.GroundY), Mathf.Lerp(58f, 24f, u), 0f, Mathf.Tau, 28, warn, 2.5f);
+                _meteorLayer.DrawLine(new Vector2(m.X - 30f, top), new Vector2(m.X - 30f, m.GroundY), new Color(WarningAmber, 0.10f + 0.12f * pulse), 1.5f);
+                _meteorLayer.DrawLine(new Vector2(m.X + 30f, top), new Vector2(m.X + 30f, m.GroundY), new Color(WarningAmber, 0.10f + 0.12f * pulse), 1.5f);
 
                 float headY = Mathf.Lerp(top, m.GroundY, u * u);
-                _meteorLayer.DrawLine(new Vector2(m.X, headY - 90f), new Vector2(m.X, headY), new Color(hazard, 0.55f), 4f);
-                _meteorLayer.DrawCircle(new Vector2(m.X, headY), 7f, hazard);
+                _meteorLayer.DrawLine(new Vector2(m.X, headY - 110f), new Vector2(m.X, headY), new Color(hazard, 0.6f), 5.5f);
+                _meteorLayer.DrawCircle(new Vector2(m.X, headY), 10f, hazard);
             }
             else
             {
                 float v = Mathf.Clamp((m.Age - _meteorTelegraph) / 0.45f, 0f, 1f);
-                float w = 22f * (1f - v * 0.6f);
+                float w = 30f * (1f - v * 0.6f);
                 _meteorLayer.DrawRect(new Rect2(m.X - w, top, w * 2f, 720f), new Color(hazard, 0.55f * (1f - v)));
                 _meteorLayer.DrawRect(new Rect2(m.X - w * 0.35f, top, w * 0.7f, 720f), new Color(1f, 1f, 1f, 0.8f * (1f - v)));
-                _meteorLayer.DrawArc(new Vector2(m.X, m.GroundY), 20f + 60f * v, Mathf.Pi, Mathf.Tau, 24, new Color(1f, 1f, 1f, 1f - v), 2f);
+                _meteorLayer.DrawArc(new Vector2(m.X, m.GroundY), 26f + 72f * v, Mathf.Pi, Mathf.Tau, 24, new Color(1f, 1f, 1f, 1f - v), 2.5f);
             }
         }
     }

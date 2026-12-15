@@ -9,6 +9,8 @@ public partial class CharacterBody2d : CharacterBody2D
 	[ExportCategory("Movimento e Sprint")]
 	[Export] public float WalkSpeed = 520.0f;
 	[Export] public float SprintSpeed = 780.0f;
+	[Export] public float MomentumBuildRate = 115.0f;
+	[Export] public float MomentumDecayRate = 950.0f;
 	[Export] public float CrouchSpeed = 280.0f;
 	[Export] public float GroundAcceleration = 4400.0f;
 	[Export] public float GroundFriction = 4200.0f;
@@ -20,9 +22,9 @@ public partial class CharacterBody2d : CharacterBody2D
 	[Export(PropertyHint.Range, "0.35,1.00,0.02")] public float CrouchVisualScaleY = 0.96f;
 	[Export] public float CrouchDashSpeed = 760.0f;
 	[Export] public float CrouchDashDuration = 0.21f;
-	[Export] public float SlideFriction = 240.0f;
+	[Export] public float SlideFriction = 140.0f;
 	[Export] public float SlideMinSpeed = 320.0f;
-	[Export] public float SlideMaxDuration = 1.15f;
+	[Export] public float SlideMaxDuration = 1.25f;
 	[Export] public Color SlideTint = new(0.65f, 0.90f, 1.0f, 1.0f);
 	[Export] public float SlideAfterimageInterval = 0.045f;
 	[Export] public float SlideAfterimageFadeDuration = 0.11f;
@@ -57,10 +59,10 @@ public partial class CharacterBody2d : CharacterBody2D
 	[ExportCategory("Barra Orbe e Dash Prolungato")]
 	[Export] public float MaxOrbEnergy = 100.0f;
 	[Export] public float OrbEnergyPerPickup = 34.0f;
-	[Export] public float OrbEnergyDrainPerSecond = 45.0f;
-	[Export] public float OverdriveDashSpeed = 980.0f;
-	[Export] public float OverdriveSpeedBonusMultiplier = 1.32f;
-	[Export] public float OverdriveLingeringSpeedDuration = 1.6f;
+	[Export] public float OrbEnergyDrainPerSecond = 62.0f;
+	[Export] public float OverdriveDashSpeed = 720.0f;
+	[Export] public float OverdriveSpeedBonusMultiplier = 1.15f;
+	[Export] public float OverdriveLingeringSpeedDuration = 1.2f;
 	[Export] public Color OverdriveDashTint = new(1.0f, 0.78f, 0.25f, 1.0f);
 
 	[ExportCategory("Scia Corsa")]
@@ -81,8 +83,8 @@ public partial class CharacterBody2d : CharacterBody2D
 	private const double DeathReloadDelaySeconds = 0.5;
 	private const float LandingSquashMinFallSpeed = 80.0f;
 	private const float SurfaceModifierGraceSeconds = 0.05f;
-	private const float OrbBarWidth = 136.0f;
-	private const float OrbBarHeight = 7.0f;
+	private const float OrbBarWidth = 96.0f;
+	private const float OrbBarHeight = 5.0f;
 
 	private static readonly StringName ActionMoveLeft = new("move_left");
 	private static readonly StringName ActionMoveRight = new("move_right");
@@ -155,6 +157,7 @@ public partial class CharacterBody2d : CharacterBody2D
 	private float _ghostSpawnTimer;
 	private float _orbEnergy;
 
+	private float _momentumBonusSpeed;
 	private float _surfaceSpeedMultiplier = 1.0f;
 	private float _surfaceTractionMultiplier = 1.0f;
 	private float _surfaceModifierTimer;
@@ -175,8 +178,8 @@ public partial class CharacterBody2d : CharacterBody2D
 	public float OrbEnergy => _orbEnergy;
 	public float OrbEnergyRatio => MaxOrbEnergy > 0f ? Mathf.Clamp(_orbEnergy / MaxOrbEnergy, 0f, 1f) : 0f;
 	public float DashChargeProgress => _currentDashCharges >= MaxDashCharges
-	? 1.0f
-	: 1.0f - Mathf.Clamp(_dashChargeTimer / Mathf.Max(0.01f, DashChargeCooldown), 0f, 1f);
+		? 1.0f
+		: 1.0f - Mathf.Clamp(_dashChargeTimer / Mathf.Max(0.01f, DashChargeCooldown), 0f, 1f);
 
 	private bool HasCrouchAnimation => _sprite?.SpriteFrames is not null && _sprite.SpriteFrames.HasAnimation(AnimCrouch);
 	private bool HasSlideAnimation => _sprite?.SpriteFrames is not null && _sprite.SpriteFrames.HasAnimation(AnimSlide);
@@ -289,12 +292,24 @@ public partial class CharacterBody2d : CharacterBody2D
 		_surfaceSpeedMultiplier = Mathf.Max(0.05f, speedMultiplier);
 		_surfaceTractionMultiplier = Mathf.Max(0.05f, tractionMultiplier);
 		_surfaceModifierTimer = SurfaceModifierGraceSeconds;
+
+		if (speedMultiplier < 0.85f)
+		{
+			_momentumBonusSpeed *= 0.65f;
+		}
 	}
 
 	public void ApplySpeedBoost(float speedMultiplier, float duration)
 	{
 		_speedBoostMultiplier = Mathf.Max(0.1f, speedMultiplier);
 		_speedBoostTimer = Mathf.Max(_speedBoostTimer, duration);
+	}
+
+	public void OnObstacleHitSlowdown(float keepRatio = 0.25f)
+	{
+		float clamped = Mathf.Clamp(keepRatio, 0f, 1f);
+		_momentumBonusSpeed *= clamped;
+		Velocity = new Vector2(Velocity.X * Mathf.Max(0.45f, clamped), Velocity.Y);
 	}
 
 	public void SetLevelPhysicsModifiers(float gravityMultiplier, float windX)
@@ -305,6 +320,7 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	public void ResetMovementModifiers()
 	{
+		_momentumBonusSpeed = 0.0f;
 		_surfaceSpeedMultiplier = 1.0f;
 		_surfaceTractionMultiplier = 1.0f;
 		_surfaceModifierTimer = 0.0f;
@@ -353,15 +369,15 @@ public partial class CharacterBody2d : CharacterBody2D
 		}
 
 		_jumpBufferTimer = Input.IsActionJustPressed(ActionJump)
-		? JumpBufferTime
-		: Mathf.Max(0f, _jumpBufferTimer - dt);
+			? JumpBufferTime
+			: Mathf.Max(0f, _jumpBufferTimer - dt);
 
 		if (onFloor && !_wasOnFloor && _lastAirVerticalVelocity > LandingSquashMinFallSpeed)
 		{
 			float crouchBaseY = HasCrouchAnimation ? 0.98f : CrouchVisualScaleY;
 			_squashStretch = _isCrouching
-			? new Vector2(1.08f, crouchBaseY * 0.94f)
-			: new Vector2(1.22f, 0.80f);
+				? new Vector2(1.08f, crouchBaseY * 0.94f)
+				: new Vector2(1.22f, 0.80f);
 		}
 
 		float inputX = Input.GetAxis(ActionMoveLeft, ActionMoveRight);
@@ -414,7 +430,8 @@ public partial class CharacterBody2d : CharacterBody2D
 					SetCrouching(true);
 				}
 
-				float turboSpeed = OverdriveDashSpeed * Mathf.Max(1.0f, _speedBoostMultiplier);
+				float minTurbo = OverdriveDashSpeed * Mathf.Max(1.0f, _speedBoostMultiplier);
+				float turboSpeed = Mathf.Max(minTurbo, Mathf.Abs(velocity.X));
 				velocity.X = _facingDirection * turboSpeed;
 				velocity.Y = 0f;
 				float dashScaleY = (_isCrouching && HasCrouchAnimation) ? 0.95f : (HasDashAnimation ? 0.96f : 0.72f);
@@ -437,12 +454,13 @@ public partial class CharacterBody2d : CharacterBody2D
 				_isCrouchDashing = true;
 				SetCrouching(true);
 				_squashStretch = HasCrouchAnimation
-				? new Vector2(1.16f, 0.96f)
-				: new Vector2(1.30f, CrouchVisualScaleY * 0.92f);
+					? new Vector2(1.16f, 0.96f)
+					: new Vector2(1.30f, CrouchVisualScaleY * 0.92f);
 			}
 
 			_dashTimer -= dt;
-			float activeDashSpeed = (_isCrouchDashing ? CrouchDashSpeed : DashSpeed) * _speedBoostMultiplier;
+			float baseDash = (_isCrouchDashing ? CrouchDashSpeed : DashSpeed) * _speedBoostMultiplier;
+			float activeDashSpeed = Mathf.Max(baseDash, Mathf.Abs(velocity.X));
 			velocity.X = _facingDirection * activeDashSpeed;
 			velocity.Y = 0f;
 
@@ -478,8 +496,8 @@ public partial class CharacterBody2d : CharacterBody2D
 				}
 
 				float gravityScale = isDownPressed
-				? FastFallGravityMultiplier
-				: (velocity.Y > 0f ? FallGravityMultiplier : 1.0f);
+					? FastFallGravityMultiplier
+					: (velocity.Y > 0f ? FallGravityMultiplier : 1.0f);
 
 				velocity += GetGravity() * gravityScale * _externalGravityMultiplier * dt;
 
@@ -538,33 +556,34 @@ public partial class CharacterBody2d : CharacterBody2D
 				velocity.Y *= JumpCutMultiplier;
 			}
 
-			float baseSpeed = _isCrouching ? CrouchSpeed : SprintSpeed;
-
-			float targetSpeed = baseSpeed * _surfaceSpeedMultiplier * _speedBoostMultiplier;
 			float accel = onFloor
-			? GroundAcceleration * _surfaceTractionMultiplier * Mathf.Max(1.0f, _speedBoostMultiplier)
-			: AirAcceleration;
+				? GroundAcceleration * _surfaceTractionMultiplier * Mathf.Max(1.0f, _speedBoostMultiplier)
+				: AirAcceleration;
 			float friction = onFloor
-			? GroundFriction * _surfaceTractionMultiplier
-			: AirFriction;
+				? GroundFriction * _surfaceTractionMultiplier
+				: AirFriction;
 
+			float crouchTargetSpeed = CrouchSpeed * _surfaceSpeedMultiplier * _speedBoostMultiplier;
 			bool canContinueSlide = _isCrouching
-			&& onFloor
-			&& _slideTimer > 0f
-			&& Mathf.Abs(velocity.X) > Mathf.Max(targetSpeed + 10f, SlideMinSpeed * 0.65f)
-			&& (Mathf.Abs(inputX) <= 0.01f || Mathf.Sign(inputX) == Mathf.Sign(velocity.X));
+				&& onFloor
+				&& (_slideTimer > 0f || !CanStandUp())
+				&& Mathf.Abs(velocity.X) > Mathf.Max(crouchTargetSpeed + 10f, SlideMinSpeed * 0.65f)
+				&& (Mathf.Abs(inputX) <= 0.01f || Mathf.Sign(inputX) == Mathf.Sign(velocity.X));
 
 			if (canContinueSlide)
 			{
 				_isSliding = true;
-				_slideTimer -= dt;
+				if (CanStandUp())
+				{
+					_slideTimer -= dt;
+				}
 
-				float slideDecel = SlideFriction * _surfaceTractionMultiplier;
-				velocity.X = Mathf.MoveToward(velocity.X, Mathf.Sign(velocity.X) * targetSpeed, slideDecel * dt);
+				float slideDecel = SlideFriction * 0.55f * _surfaceTractionMultiplier;
+				velocity.X = Mathf.MoveToward(velocity.X, Mathf.Sign(velocity.X) * crouchTargetSpeed, slideDecel * dt);
 
 				_squashStretch = (HasSlideAnimation || HasCrouchAnimation)
-				? new Vector2(1.06f, 0.97f)
-				: new Vector2(1.14f, 0.90f);
+					? new Vector2(1.06f, 0.97f)
+					: new Vector2(1.14f, 0.90f);
 
 				if (_sprite is not null)
 				{
@@ -585,16 +604,43 @@ public partial class CharacterBody2d : CharacterBody2D
 					EndSlideVisuals();
 				}
 
-				if (Mathf.Abs(inputX) > 0.01f)
+				if (_isCrouching)
 				{
-					float moveStep = onFloor && velocity.X * inputX < 0f
-					? Mathf.Max(accel, friction)
-					: accel;
-					velocity.X = Mathf.MoveToward(velocity.X, inputX * targetSpeed, moveStep * dt);
+					_momentumBonusSpeed = Mathf.MoveToward(_momentumBonusSpeed, 0f, MomentumDecayRate * dt);
+					if (Mathf.Abs(inputX) > 0.01f)
+					{
+						velocity.X = Mathf.MoveToward(velocity.X, inputX * crouchTargetSpeed, accel * dt);
+					}
+					else
+					{
+						velocity.X = Mathf.MoveToward(velocity.X, 0f, friction * dt);
+					}
+				}
+				else if (Mathf.Abs(inputX) > 0.01f)
+				{
+					float dirSign = Mathf.Sign(inputX);
+					bool reversing = velocity.X * dirSign < -10f;
+
+					if (reversing)
+					{
+						_momentumBonusSpeed = 0f;
+					}
+					else if (Mathf.Abs(velocity.X) >= SprintSpeed * 0.92f && _surfaceSpeedMultiplier >= 0.95f)
+					{
+						_momentumBonusSpeed += MomentumBuildRate * dt;
+					}
+
+					float uncappedTargetSpeed = (SprintSpeed + _momentumBonusSpeed) * _surfaceSpeedMultiplier * _speedBoostMultiplier;
+					float moveStep = onFloor && reversing
+						? Mathf.Max(accel, friction)
+						: accel;
+
+					velocity.X = Mathf.MoveToward(velocity.X, inputX * uncappedTargetSpeed, moveStep * dt);
 				}
 				else
 				{
 					velocity.X = Mathf.MoveToward(velocity.X, 0f, friction * dt);
+					_momentumBonusSpeed = Mathf.Max(0f, Mathf.Abs(velocity.X) - SprintSpeed);
 				}
 			}
 
@@ -615,6 +661,20 @@ public partial class CharacterBody2d : CharacterBody2D
 
 		Velocity = velocity;
 		MoveAndSlide();
+
+		if (IsOnWall() && Mathf.Abs(Velocity.X) < SprintSpeed * 0.5f)
+		{
+			_momentumBonusSpeed = 0f;
+		}
+		else if (_dashTimer <= 0f && !_isOverdriveDashing && !_isSliding)
+		{
+			float realExcess = Mathf.Max(0f, Mathf.Abs(Velocity.X) - SprintSpeed);
+			if (realExcess + 25f < _momentumBonusSpeed)
+			{
+				_momentumBonusSpeed = realExcess;
+			}
+		}
+
 		_wasOnFloor = onFloor;
 
 		UpdateRunTrail(IsOnFloor());
@@ -631,12 +691,12 @@ public partial class CharacterBody2d : CharacterBody2D
 		{
 			AnchorLeft = 0.5f,
 			AnchorRight = 0.5f,
-			OffsetLeft = -110f,
-			OffsetRight = 110f,
+			OffsetLeft = -95f,
+			OffsetRight = 95f,
 			OffsetTop = 10f,
 			MouseFilter = Control.MouseFilterEnum.Ignore
 		};
-		panel.AddThemeConstantOverride("separation", 3);
+		panel.AddThemeConstantOverride("separation", 2);
 
 		_speedCounterLabel = new Label
 		{
@@ -673,7 +733,7 @@ public partial class CharacterBody2d : CharacterBody2D
 
 		_orbBarLabel = new Label
 		{
-			Text = "CARICA DASH: 0%",
+			Text = "DASH: 0%",
 			HorizontalAlignment = HorizontalAlignment.Center,
 			MouseFilter = Control.MouseFilterEnum.Ignore
 		};
@@ -688,14 +748,18 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private void UpdateTopHud()
 	{
-		int speed = Mathf.RoundToInt(Velocity.Length());
+		int speed = Mathf.RoundToInt(Mathf.Abs(Velocity.X));
 		if (_speedCounterLabel is not null && speed != _lastDisplayedSpeed)
 		{
 			_lastDisplayedSpeed = speed;
 			_speedCounterLabel.Text = $"VELOCITÀ: {speed}";
 			Color speedCol = _isOverdriveDashing || _speedBoostTimer > 0f
-			? OverdriveDashTint
-			: (speed >= 700 ? new Color("#38f2ff") : new Color("#e8f4ff"));
+				? OverdriveDashTint
+				: (speed >= 1300
+					? new Color("#ff5cf4")
+					: (speed >= 980
+						? new Color("#4ef29b")
+						: (speed >= 760 ? new Color("#38f2ff") : new Color("#e8f4ff"))));
 			_speedCounterLabel.AddThemeColorOverride("font_color", speedCol);
 		}
 
@@ -713,8 +777,8 @@ public partial class CharacterBody2d : CharacterBody2D
 			{
 				int pct = Mathf.RoundToInt(ratio * 100f);
 				_orbBarLabel.Text = ratio > 0.01f
-				? $"CARICA DASH: {pct}% (TIENI PREMUTO)"
-				: "CARICA DASH: 0%";
+					? $"DASH: {pct}% (TIENI)"
+					: "DASH: 0%";
 				_orbBarLabel.AddThemeColorOverride("font_color", ratio >= 0.99f ? new Color("#4ef29b") : OverdriveDashTint);
 			}
 		}
@@ -818,24 +882,23 @@ public partial class CharacterBody2d : CharacterBody2D
 			_slideTimer = SlideMaxDuration;
 			_slideGhostTimer = 0f;
 			_squashStretch = (HasSlideAnimation || HasCrouchAnimation)
-			? new Vector2(1.06f, 0.97f)
-			: new Vector2(1.16f, 0.90f);
+				? new Vector2(1.06f, 0.97f)
+				: new Vector2(1.16f, 0.90f);
 		}
 		else
 		{
 			EndSlideVisuals();
 			if (HasCrouchAnimation)
 			{
-				// Micro-impulso quasi impercettibile: lascia lavorare i 4 frame disegnati
 				_squashStretch = crouch
-				? new Vector2(1.03f, 0.97f)
-				: new Vector2(0.97f, 1.03f);
+					? new Vector2(1.03f, 0.97f)
+					: new Vector2(0.97f, 1.03f);
 			}
 			else
 			{
 				_squashStretch = crouch
-				? new Vector2(1.12f, CrouchVisualScaleY)
-				: new Vector2(0.92f, 1.06f);
+					? new Vector2(1.12f, CrouchVisualScaleY)
+					: new Vector2(0.92f, 1.06f);
 			}
 		}
 	}
@@ -863,8 +926,8 @@ public partial class CharacterBody2d : CharacterBody2D
 		{
 			float minHeight = _baseCapsuleRadius * 2.0f;
 			float targetHeight = crouch
-			? Mathf.Max(minHeight, _baseCapsuleHeight * CrouchHeightMultiplier)
-			: _baseCapsuleHeight;
+				? Mathf.Max(minHeight, _baseCapsuleHeight * CrouchHeightMultiplier)
+				: _baseCapsuleHeight;
 			float offsetY = (_baseCapsuleHeight - targetHeight) * 0.5f;
 			capsule.Height = targetHeight;
 			_collisionShape.Position = new Vector2(_baseCollisionPosition.X, _baseCollisionPosition.Y + offsetY);
@@ -951,8 +1014,8 @@ public partial class CharacterBody2d : CharacterBody2D
 		{
 			SetCrouching(true);
 			_squashStretch = HasCrouchAnimation
-			? new Vector2(1.16f, 0.96f)
-			: new Vector2(1.28f, CrouchVisualScaleY * 0.92f);
+				? new Vector2(1.16f, 0.96f)
+				: new Vector2(1.28f, CrouchVisualScaleY * 0.92f);
 		}
 		else
 		{
@@ -1094,11 +1157,11 @@ public partial class CharacterBody2d : CharacterBody2D
 	private void UpdateRunTrail(bool onFloor)
 	{
 		bool isRunningOnFloor = EnableRunTrail
-		&& onFloor
-		&& _dashTimer <= 0f
-		&& !_isOverdriveDashing
-		&& !_isSliding
-		&& Mathf.Abs(Velocity.X) >= RunTrailMinSpeed;
+			&& onFloor
+			&& _dashTimer <= 0f
+			&& !_isOverdriveDashing
+			&& !_isSliding
+			&& Mathf.Abs(Velocity.X) >= RunTrailMinSpeed;
 
 		if (!isRunningOnFloor)
 		{
@@ -1251,10 +1314,9 @@ public partial class CharacterBody2d : CharacterBody2D
 		}
 		else if (_isCrouching)
 		{
-			// Se c'e' l'animazione "crouch", lo scale resta 1:1 (zero squish); altrimenti usa il fallback ridotto
 			targetSquash = HasCrouchAnimation
-			? Vector2.One
-			: new Vector2(1.05f, CrouchVisualScaleY);
+				? Vector2.One
+				: new Vector2(1.05f, CrouchVisualScaleY);
 		}
 
 		_squashStretch = _squashStretch.Lerp(targetSquash, Mathf.Clamp(dt * SquashStretchRecoverySpeed, 0f, 1f));
