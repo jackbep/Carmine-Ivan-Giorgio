@@ -9,6 +9,7 @@
 [ext_resource type="Script" uid="uid://cbky60bbtppfm" path="res://components/VitalityComponent.cs" id="3_vital"]
 [ext_resource type="Texture2D" uid="uid://bveul683w5ghx" path="res://resources/sprites/sprites/maincharacterwalk.png" id="4_0gifm"]
 [ext_resource type="Texture2D" uid="uid://3wbb7xnvu4e2" path="res://resources/sprites/sprites/maincharacterslide.png" id="4_2gdbe"]
+[ext_resource type="Texture2D" uid="uid://s16ow8td76l1" path="res://resources/sprites/sprites/maincharactergrab.png" id="4_mosjg"]
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_6tvde"]
 atlas = ExtResource("2_1xotu")
@@ -33,6 +34,18 @@ region = Rect2(0, 0, 1408, 1408)
 [sub_resource type="AtlasTexture" id="AtlasTexture_l1sec"]
 atlas = ExtResource("2_2gdbe")
 region = Rect2(1408, 0, 1408, 1408)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_oexqy"]
+atlas = ExtResource("4_mosjg")
+region = Rect2(0, 0, 1152, 1152)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_4wp28"]
+atlas = ExtResource("4_mosjg")
+region = Rect2(1152, 0, 1152, 1152)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_hpq6w"]
+atlas = ExtResource("4_mosjg")
+region = Rect2(2304, 0, 1152, 1152)
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_2gdbe"]
 atlas = ExtResource("2_ag8ev")
@@ -110,6 +123,20 @@ animations = [{
 }, {
 "frames": [{
 "duration": 1.0,
+"texture": SubResource("AtlasTexture_oexqy")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_4wp28")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_hpq6w")
+}],
+"loop": 0,
+"name": &"grab",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
 "texture": SubResource("AtlasTexture_2gdbe")
 }, {
 "duration": 1.0,
@@ -173,9 +200,9 @@ texture_filter = 1
 position = Vector2(196.00002, 187)
 scale = Vector2(0.055964928, 0.0549096)
 sprite_frames = SubResource("SpriteFrames_main")
-animation = &"crouch"
+animation = &"grab"
 autoplay = "idle"
-frame = 3
+frame = 2
 frame_progress = 1.0
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1702540548]

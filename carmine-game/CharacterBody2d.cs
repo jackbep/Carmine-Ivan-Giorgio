@@ -30,6 +30,19 @@ public partial class CharacterBody2d : CharacterBody2D
 	[Export] public float SlideAfterimageFadeDuration = 0.11f;
 	[Export(PropertyHint.Range, "0.0,1.0,0.05")] public float SlideAfterimageAlpha = 0.35f;
 
+	[ExportCategory("Aggrappo e Risalita Bordi (Grab)")]
+	[Export] public bool EnableLedgeGrab = true;
+	[Export] public float LedgeReachDistance = 12.0f;
+	[Export] public float LedgeHeadClearance = 18.0f;
+	[Export] public float LedgeMaxGrabHeight = 20.0f;
+	[Export] public float LedgeHangOffsetY = 14.0f;
+	[Export] public float LedgeHangWallGap = 2.0f;
+	[Export] public float LedgeClimbDuration = 0.22f;
+	[Export] public float LedgeClimbExitSpeed = 160.0f;
+	[Export] public Vector2 LedgeJumpVelocity = new(420.0f, -540.0f);
+	[Export] public float LedgeRegrabCooldown = 0.22f;
+	[Export] public bool AutoClimbOnGrab = false;
+
 	[ExportCategory("Salto Reattivo e Discesa")]
 	[Export] public int MaxJumps = 2;
 	[Export] public float JumpVelocity = -580.0f;
@@ -88,6 +101,7 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private static readonly StringName ActionMoveLeft = new("move_left");
 	private static readonly StringName ActionMoveRight = new("move_right");
+	private static readonly StringName ActionMoveUp = new("move_up");
 	private static readonly StringName ActionMoveDown = new("move_down");
 	private static readonly StringName ActionCrouch = new("crouch");
 	private static readonly StringName ActionJump = new("jump");
@@ -103,6 +117,7 @@ public partial class CharacterBody2d : CharacterBody2D
 	private static readonly StringName AnimCrouch = new("crouch");
 	private static readonly StringName AnimSlide = new("slide");
 	private static readonly StringName AnimDash = new("dash");
+	private static readonly StringName AnimGrab = new("grab");
 
 	private VitalityComponent? _vitalityComponent;
 	private Camera2D? _camera;
@@ -110,6 +125,7 @@ public partial class CharacterBody2d : CharacterBody2D
 	private CollisionShape2D? _collisionShape;
 	private Shape2D? _standingShape;
 	private PhysicsShapeQueryParameters2D? _standUpQuery;
+	private PhysicsRayQueryParameters2D? _ledgeRayQuery;
 	private Godot.Collections.Array<Rid>? _excludeRids;
 	private SceneTreeTimer? _reloadTimer;
 	private Line2D? _activeRunTrail;
@@ -132,6 +148,7 @@ public partial class CharacterBody2d : CharacterBody2D
 	private float _baseCapsuleHeight;
 	private float _baseCapsuleRadius;
 	private float _baseShapeHalfHeight;
+	private float _baseShapeHalfWidth;
 	private uint _baseCollisionLayer;
 	private uint _baseCollisionMask;
 
@@ -146,6 +163,18 @@ public partial class CharacterBody2d : CharacterBody2D
 	private float _facingDirection = 1.0f;
 	private float _lastAirVerticalVelocity;
 	private Vector2 _squashStretch = Vector2.One;
+
+	// Stato aggrappo e risalita bordo ("grab")
+	private bool _isGrabbingLedge;
+	private bool _isClimbingLedge;
+	private float _ledgeClimbElapsed;
+	private float _ledgeClimbTotalDuration;
+	private float _ledgeRegrabTimer;
+	private float _ledgeSideDir = 1.0f;
+	private Node2D? _ledgePlatformBody;
+	private Vector2 _ledgeLocalAnchor;
+	private Vector2 _ledgeClimbStartGlobal;
+	private Vector2 _ledgeClimbEndGlobal;
 
 	private int _jumpsRemaining;
 	private float _coyoteTimer;
@@ -168,6 +197,7 @@ public partial class CharacterBody2d : CharacterBody2D
 	private float _externalWindX;
 
 	public bool IsCrouching => _isCrouching;
+	public bool IsGrabbingLedge => _isGrabbingLedge || _isClimbingLedge;
 	public bool IsDashing => _dashTimer > 0f || _isOverdriveDashing;
 	public bool IsInvulnerable => _dashTimer > 0f || _isOverdriveDashing || _postDashGraceTimer > 0f;
 	public Vector2 CollisionCenterOffset => _baseCollisionPosition;
@@ -178,12 +208,13 @@ public partial class CharacterBody2d : CharacterBody2D
 	public float OrbEnergy => _orbEnergy;
 	public float OrbEnergyRatio => MaxOrbEnergy > 0f ? Mathf.Clamp(_orbEnergy / MaxOrbEnergy, 0f, 1f) : 0f;
 	public float DashChargeProgress => _currentDashCharges >= MaxDashCharges
-		? 1.0f
-		: 1.0f - Mathf.Clamp(_dashChargeTimer / Mathf.Max(0.01f, DashChargeCooldown), 0f, 1f);
+	? 1.0f
+	: 1.0f - Mathf.Clamp(_dashChargeTimer / Mathf.Max(0.01f, DashChargeCooldown), 0f, 1f);
 
 	private bool HasCrouchAnimation => _sprite?.SpriteFrames is not null && _sprite.SpriteFrames.HasAnimation(AnimCrouch);
 	private bool HasSlideAnimation => _sprite?.SpriteFrames is not null && _sprite.SpriteFrames.HasAnimation(AnimSlide);
 	private bool HasDashAnimation => _sprite?.SpriteFrames is not null && _sprite.SpriteFrames.HasAnimation(AnimDash);
+	private bool HasGrabAnimation => _sprite?.SpriteFrames is not null && _sprite.SpriteFrames.HasAnimation(AnimGrab);
 
 	public override void _Ready()
 	{
@@ -230,6 +261,7 @@ public partial class CharacterBody2d : CharacterBody2D
 
 		_activeRunTrail = null;
 		_reloadTimer = null;
+		_ledgePlatformBody = null;
 	}
 
 	public Camera2D EnsureCamera()
@@ -320,6 +352,7 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	public void ResetMovementModifiers()
 	{
+		CancelLedgeState(0f);
 		_momentumBonusSpeed = 0.0f;
 		_surfaceSpeedMultiplier = 1.0f;
 		_surfaceTractionMultiplier = 1.0f;
@@ -347,6 +380,11 @@ public partial class CharacterBody2d : CharacterBody2D
 		UpdatePlatformModifiers(dt, onFloor);
 		UpdateDashCharges(dt);
 
+		if (_ledgeRegrabTimer > 0f)
+		{
+			_ledgeRegrabTimer = Mathf.Max(0f, _ledgeRegrabTimer - dt);
+		}
+
 		if (_postDashGraceTimer > 0f)
 		{
 			_postDashGraceTimer -= dt;
@@ -355,6 +393,13 @@ public partial class CharacterBody2d : CharacterBody2D
 				_postDashGraceTimer = 0f;
 				SetDashInvulnerability(false);
 			}
+		}
+
+		// Gestione dedicata se il personaggio e' aggrappato o sta risalendo un bordo
+		if (_isGrabbingLedge || _isClimbingLedge)
+		{
+			ProcessLedgeGrabAndClimb(dt);
+			return;
 		}
 
 		_coyoteTimer = onFloor ? CoyoteTime : Mathf.Max(0f, _coyoteTimer - dt);
@@ -369,15 +414,15 @@ public partial class CharacterBody2d : CharacterBody2D
 		}
 
 		_jumpBufferTimer = Input.IsActionJustPressed(ActionJump)
-			? JumpBufferTime
-			: Mathf.Max(0f, _jumpBufferTimer - dt);
+		? JumpBufferTime
+		: Mathf.Max(0f, _jumpBufferTimer - dt);
 
 		if (onFloor && !_wasOnFloor && _lastAirVerticalVelocity > LandingSquashMinFallSpeed)
 		{
 			float crouchBaseY = HasCrouchAnimation ? 0.98f : CrouchVisualScaleY;
 			_squashStretch = _isCrouching
-				? new Vector2(1.08f, crouchBaseY * 0.94f)
-				: new Vector2(1.22f, 0.80f);
+			? new Vector2(1.08f, crouchBaseY * 0.94f)
+			: new Vector2(1.22f, 0.80f);
 		}
 
 		float inputX = Input.GetAxis(ActionMoveLeft, ActionMoveRight);
@@ -454,8 +499,8 @@ public partial class CharacterBody2d : CharacterBody2D
 				_isCrouchDashing = true;
 				SetCrouching(true);
 				_squashStretch = HasCrouchAnimation
-					? new Vector2(1.16f, 0.96f)
-					: new Vector2(1.30f, CrouchVisualScaleY * 0.92f);
+				? new Vector2(1.16f, 0.96f)
+				: new Vector2(1.30f, CrouchVisualScaleY * 0.92f);
 			}
 
 			_dashTimer -= dt;
@@ -496,8 +541,8 @@ public partial class CharacterBody2d : CharacterBody2D
 				}
 
 				float gravityScale = isDownPressed
-					? FastFallGravityMultiplier
-					: (velocity.Y > 0f ? FallGravityMultiplier : 1.0f);
+				? FastFallGravityMultiplier
+				: (velocity.Y > 0f ? FallGravityMultiplier : 1.0f);
 
 				velocity += GetGravity() * gravityScale * _externalGravityMultiplier * dt;
 
@@ -557,18 +602,18 @@ public partial class CharacterBody2d : CharacterBody2D
 			}
 
 			float accel = onFloor
-				? GroundAcceleration * _surfaceTractionMultiplier * Mathf.Max(1.0f, _speedBoostMultiplier)
-				: AirAcceleration;
+			? GroundAcceleration * _surfaceTractionMultiplier * Mathf.Max(1.0f, _speedBoostMultiplier)
+			: AirAcceleration;
 			float friction = onFloor
-				? GroundFriction * _surfaceTractionMultiplier
-				: AirFriction;
+			? GroundFriction * _surfaceTractionMultiplier
+			: AirFriction;
 
 			float crouchTargetSpeed = CrouchSpeed * _surfaceSpeedMultiplier * _speedBoostMultiplier;
 			bool canContinueSlide = _isCrouching
-				&& onFloor
-				&& (_slideTimer > 0f || !CanStandUp())
-				&& Mathf.Abs(velocity.X) > Mathf.Max(crouchTargetSpeed + 10f, SlideMinSpeed * 0.65f)
-				&& (Mathf.Abs(inputX) <= 0.01f || Mathf.Sign(inputX) == Mathf.Sign(velocity.X));
+			&& onFloor
+			&& (_slideTimer > 0f || !CanStandUp())
+			&& Mathf.Abs(velocity.X) > Mathf.Max(crouchTargetSpeed + 10f, SlideMinSpeed * 0.65f)
+			&& (Mathf.Abs(inputX) <= 0.01f || Mathf.Sign(inputX) == Mathf.Sign(velocity.X));
 
 			if (canContinueSlide)
 			{
@@ -582,8 +627,8 @@ public partial class CharacterBody2d : CharacterBody2D
 				velocity.X = Mathf.MoveToward(velocity.X, Mathf.Sign(velocity.X) * crouchTargetSpeed, slideDecel * dt);
 
 				_squashStretch = (HasSlideAnimation || HasCrouchAnimation)
-					? new Vector2(1.06f, 0.97f)
-					: new Vector2(1.14f, 0.90f);
+				? new Vector2(1.06f, 0.97f)
+				: new Vector2(1.14f, 0.90f);
 
 				if (_sprite is not null)
 				{
@@ -632,8 +677,8 @@ public partial class CharacterBody2d : CharacterBody2D
 
 					float uncappedTargetSpeed = (SprintSpeed + _momentumBonusSpeed) * _surfaceSpeedMultiplier * _speedBoostMultiplier;
 					float moveStep = onFloor && reversing
-						? Mathf.Max(accel, friction)
-						: accel;
+					? Mathf.Max(accel, friction)
+					: accel;
 
 					velocity.X = Mathf.MoveToward(velocity.X, inputX * uncappedTargetSpeed, moveStep * dt);
 				}
@@ -662,6 +707,15 @@ public partial class CharacterBody2d : CharacterBody2D
 		Velocity = velocity;
 		MoveAndSlide();
 
+		// Controlla se il giocatore puo' aggrapparsi a un bordo mentre e' in aria
+		if (!IsOnFloor() && _dashTimer <= 0f && !_isOverdriveDashing && TryGrabLedge(inputX))
+		{
+			UpdateRunTrail(false);
+			UpdateVisualSquashAndStretch(dt);
+			UpdateTopHud();
+			return;
+		}
+
 		if (IsOnWall() && Mathf.Abs(Velocity.X) < SprintSpeed * 0.5f)
 		{
 			_momentumBonusSpeed = 0f;
@@ -682,6 +736,346 @@ public partial class CharacterBody2d : CharacterBody2D
 		UpdateVisualSquashAndStretch(dt);
 		UpdateTopHud();
 	}
+
+	// ---- Aggrappo e Risalita Bordi ("grab") -----------------------------------------------------------------
+
+	private bool TryGrabLedge(float inputX)
+	{
+		if (!EnableLedgeGrab || _ledgeRegrabTimer > 0f || Velocity.Y < -140f)
+		{
+			return false;
+		}
+
+		if (Input.IsActionPressed(ActionMoveDown))
+		{
+			return false;
+		}
+
+		float dir = Mathf.Abs(inputX) > 0.05f ? Mathf.Sign(inputX) : _facingDirection;
+		if (Mathf.Abs(dir) <= 0.01f)
+		{
+			return false;
+		}
+
+		// Richiede che si stia spingendo verso il bordo o toccando la parete con slancio in avanti
+		bool pushingTowardLedge = inputX * dir > 0.05f || (IsOnWall() && Mathf.Sign(GetWallNormal().X) == -dir);
+		if (!pushingTowardLedge)
+		{
+			return false;
+		}
+
+		PhysicsDirectSpaceState2D? spaceState = GetWorld2D()?.DirectSpaceState;
+		if (spaceState is null || _ledgeRayQuery is null)
+		{
+			return false;
+		}
+
+		Vector2 bodyCenter = ToGlobal(_baseCollisionPosition);
+		float bodyTopY = bodyCenter.Y - _baseShapeHalfHeight;
+		float frontEdgeX = bodyCenter.X + dir * _baseShapeHalfWidth;
+		float probeEndX = frontEdgeX + dir * LedgeReachDistance;
+
+		// 1) Controlla che sopra la testa ci sia spazio libero (nessun muro continuo)
+		float highRayY = bodyTopY - LedgeHeadClearance;
+		_ledgeRayQuery.From = new Vector2(bodyCenter.X, highRayY);
+		_ledgeRayQuery.To = new Vector2(probeEndX, highRayY);
+		_ledgeRayQuery.CollisionMask = _baseCollisionMask;
+		if (spaceState.IntersectRay(_ledgeRayQuery).Count > 0)
+		{
+			return false;
+		}
+
+		// 2) Controlla che all'altezza delle mani/petto ci sia una parete solida a cui aggrapparsi
+		float chestRayY = bodyTopY + LedgeMaxGrabHeight;
+		_ledgeRayQuery.From = new Vector2(bodyCenter.X, chestRayY);
+		_ledgeRayQuery.To = new Vector2(probeEndX, chestRayY);
+		var wallHit = spaceState.IntersectRay(_ledgeRayQuery);
+		if (wallHit.Count == 0)
+		{
+			return false;
+		}
+
+		// Ignora piattaforme One-Way traversabili dal basso
+		if (wallHit.TryGetValue("collider", out Variant colliderVar)
+			&& colliderVar.AsGodotObject() is Node colliderNode
+			&& IsOneWayCollider(colliderNode))
+		{
+			return false;
+		}
+
+		Vector2 wallPos = (Vector2)wallHit["position"];
+
+		// 3) Scende verticalmente poco oltre il bordo per trovare la quota esatta della superficie superiore
+		float topProbeX = wallPos.X + dir * 4.0f;
+		_ledgeRayQuery.From = new Vector2(topProbeX, highRayY);
+		_ledgeRayQuery.To = new Vector2(topProbeX, chestRayY + 2.0f);
+		var topHit = spaceState.IntersectRay(_ledgeRayQuery);
+		if (topHit.Count == 0)
+		{
+			return false;
+		}
+
+		Vector2 ledgeTopPos = (Vector2)topHit["position"];
+		Vector2 ledgeCorner = new(wallPos.X, ledgeTopPos.Y);
+
+		// Verifica che ci sia abbastanza altezza libera per stare in piedi sopra il bordo
+		if (_standUpQuery is not null && _standingShape is not null)
+		{
+			Vector2 standTargetGlobal = new Vector2(
+				ledgeCorner.X + dir * (_baseShapeHalfWidth + 4.0f),
+													ledgeCorner.Y - _baseShapeHalfHeight - 1.5f);
+			Transform2D checkTransform = GlobalTransform;
+			checkTransform.Origin = standTargetGlobal;
+			_standUpQuery.Transform = checkTransform;
+			_standUpQuery.CollisionMask = _baseCollisionMask;
+			if (spaceState.IntersectShape(_standUpQuery, 1).Count > 0)
+			{
+				return false;
+			}
+		}
+
+		BeginLedgeGrab(ledgeCorner, dir, wallHit.TryGetValue("collider", out Variant colObj) ? colObj.AsGodotObject() as Node2D : null);
+		return true;
+	}
+
+	private static bool IsOneWayCollider(Node colliderNode)
+	{
+		foreach (Node child in colliderNode.GetChildren())
+		{
+			if (child is CollisionShape2D cs && cs.OneWayCollision)
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private void BeginLedgeGrab(Vector2 ledgeCornerGlobal, float dir, Node2D? platformBody)
+	{
+		if (_isCrouching)
+		{
+			SetCrouching(false);
+		}
+
+		EndSlideVisuals();
+		_isGrabbingLedge = true;
+		_isClimbingLedge = false;
+		_ledgeSideDir = dir;
+		_facingDirection = dir;
+		_momentumBonusSpeed = 0f;
+		_jumpsRemaining = Mathf.Max(1, MaxJumps);
+		_coyoteTimer = 0f;
+		_jumpBufferTimer = 0f;
+		_lastAirVerticalVelocity = 0f;
+		Velocity = Vector2.Zero;
+
+		_ledgePlatformBody = platformBody is not null && IsInstanceValid(platformBody) ? platformBody : null;
+		_ledgeLocalAnchor = _ledgePlatformBody is not null
+		? _ledgePlatformBody.ToLocal(ledgeCornerGlobal)
+		: ledgeCornerGlobal;
+
+		SnapPlayerToLedgeCorner(ledgeCornerGlobal);
+		_squashStretch = new Vector2(0.92f, 1.08f);
+
+		if (_sprite is not null && HasGrabAnimation)
+		{
+			_sprite.Stop();
+			_sprite.Play(AnimGrab);
+			_sprite.Frame = 0;
+			_sprite.Pause();
+		}
+
+		ApplyVisualTransform();
+
+		if (AutoClimbOnGrab)
+		{
+			StartLedgeClimb(ledgeCornerGlobal);
+		}
+	}
+
+	private void ProcessLedgeGrabAndClimb(float dt)
+	{
+		Vector2 cornerGlobal = GetCurrentLedgeCornerGlobal();
+
+		if (_isClimbingLedge)
+		{
+			_ledgeClimbElapsed += dt;
+			Vector2 endGlobal = ComputeLedgeStandGlobal(cornerGlobal, _ledgeSideDir);
+			_ledgeClimbEndGlobal = endGlobal;
+
+			float duration = Mathf.Max(0.05f, _ledgeClimbTotalDuration);
+			float t = Mathf.Clamp(_ledgeClimbElapsed / duration, 0f, 1f);
+
+			// Prima sale verticalmente sopra il bordo, poi avanza sopra la piattaforma
+			float smoothT = t * t * (3f - 2f * t);
+			float vertT = Mathf.Clamp(smoothT / 0.65f, 0f, 1f);
+			float horizT = Mathf.Clamp((smoothT - 0.35f) / 0.65f, 0f, 1f);
+
+			GlobalPosition = new Vector2(
+				Mathf.Lerp(_ledgeClimbStartGlobal.X, endGlobal.X, horizT),
+										 Mathf.Lerp(_ledgeClimbStartGlobal.Y, endGlobal.Y, vertT));
+			Velocity = Vector2.Zero;
+
+			if (_sprite is not null && HasGrabAnimation && _sprite.SpriteFrames is not null)
+			{
+				int frameCount = _sprite.SpriteFrames.GetFrameCount(AnimGrab);
+				if (frameCount > 1)
+				{
+					int targetFrame = Mathf.Clamp(Mathf.FloorToInt(t * frameCount), 0, frameCount - 1);
+					_sprite.Animation = AnimGrab;
+					_sprite.Frame = targetFrame;
+				}
+			}
+
+			UpdateVisualSquashAndStretch(dt);
+			UpdateTopHud();
+
+			if (t >= 1f)
+			{
+				FinishLedgeClimb();
+			}
+
+			return;
+		}
+
+		// Rimane agganciato seguendo eventuali piattaforme mobili
+		SnapPlayerToLedgeCorner(cornerGlobal);
+		Velocity = Vector2.Zero;
+
+		float inputX = Input.GetAxis(ActionMoveLeft, ActionMoveRight);
+		bool dropPressed = Input.IsActionJustPressed(ActionMoveDown)
+		|| (InputMap.HasAction(ActionCrouch) && Input.IsActionJustPressed(ActionCrouch));
+		bool jumpPressed = Input.IsActionJustPressed(ActionJump);
+		bool upPressed = InputMap.HasAction(ActionMoveUp) && Input.IsActionJustPressed(ActionMoveUp);
+		bool pushIntoWall = inputX * _ledgeSideDir > 0.35f;
+		bool pushAwayFromWall = inputX * _ledgeSideDir < -0.35f;
+
+		if (dropPressed)
+		{
+			CancelLedgeState(LedgeRegrabCooldown);
+			return;
+		}
+
+		if (jumpPressed && pushAwayFromWall)
+		{
+			// Salto indietro via dal bordo
+			float awayDir = -_ledgeSideDir;
+			CancelLedgeState(LedgeRegrabCooldown);
+			_facingDirection = awayDir;
+			Velocity = new Vector2(awayDir * LedgeJumpVelocity.X, LedgeJumpVelocity.Y);
+			_jumpsRemaining = Mathf.Max(0, Mathf.Max(1, MaxJumps) - 1);
+			_squashStretch = new Vector2(0.80f, 1.22f);
+			ApplyVisualTransform();
+			return;
+		}
+
+		if (jumpPressed || upPressed || pushIntoWall)
+		{
+			StartLedgeClimb(cornerGlobal);
+			return;
+		}
+
+		UpdateVisualSquashAndStretch(dt);
+		UpdateTopHud();
+	}
+
+	private void StartLedgeClimb(Vector2 cornerGlobal)
+	{
+		_isGrabbingLedge = false;
+		_isClimbingLedge = true;
+		_ledgeClimbElapsed = 0f;
+		_ledgeClimbStartGlobal = GlobalPosition;
+		_ledgeClimbEndGlobal = ComputeLedgeStandGlobal(cornerGlobal, _ledgeSideDir);
+		_ledgeClimbTotalDuration = ResolveGrabClimbDuration();
+
+		if (_sprite is not null && HasGrabAnimation)
+		{
+			_sprite.Animation = AnimGrab;
+			_sprite.Frame = 0;
+			_sprite.Play(AnimGrab);
+		}
+	}
+
+	private void FinishLedgeClimb()
+	{
+		float dir = _ledgeSideDir;
+		GlobalPosition = _ledgeClimbEndGlobal;
+		CancelLedgeState(0.08f);
+		_facingDirection = dir;
+		_jumpsRemaining = Mathf.Max(1, MaxJumps);
+		_wasOnFloor = true;
+		Velocity = new Vector2(dir * LedgeClimbExitSpeed, 0f);
+		_squashStretch = new Vector2(1.08f, 0.94f);
+		ApplyVisualTransform();
+	}
+
+	private void CancelLedgeState(float regrabCooldown)
+	{
+		_isGrabbingLedge = false;
+		_isClimbingLedge = false;
+		_ledgeClimbElapsed = 0f;
+		_ledgePlatformBody = null;
+		_ledgeRegrabTimer = Mathf.Max(_ledgeRegrabTimer, regrabCooldown);
+	}
+
+	private Vector2 GetCurrentLedgeCornerGlobal()
+	{
+		if (_ledgePlatformBody is not null && IsInstanceValid(_ledgePlatformBody))
+		{
+			return _ledgePlatformBody.ToGlobal(_ledgeLocalAnchor);
+		}
+
+		return _ledgeLocalAnchor;
+	}
+
+	private void SnapPlayerToLedgeCorner(Vector2 cornerGlobal)
+	{
+		Vector2 desiredCenter = new(
+			cornerGlobal.X - _ledgeSideDir * (_baseShapeHalfWidth + LedgeHangWallGap),
+									cornerGlobal.Y + _baseShapeHalfHeight - LedgeHangOffsetY);
+		GlobalPosition = desiredCenter - _baseCollisionPosition;
+	}
+
+	private Vector2 ComputeLedgeStandGlobal(Vector2 cornerGlobal, float dir)
+	{
+		Vector2 standCenter = new(
+			cornerGlobal.X + dir * (_baseShapeHalfWidth + 4.0f),
+								  cornerGlobal.Y - _baseShapeHalfHeight - 1.0f);
+		return standCenter - _baseCollisionPosition;
+	}
+
+	private float ResolveGrabClimbDuration()
+	{
+		if (_sprite?.SpriteFrames is null || !HasGrabAnimation)
+		{
+			return Mathf.Max(0.08f, LedgeClimbDuration);
+		}
+
+		// Se l'animazione "grab" non e' in loop, sincronizza la risalita sulla durata reale dei frame
+		if (!_sprite.SpriteFrames.GetAnimationLoop(AnimGrab))
+		{
+			int count = _sprite.SpriteFrames.GetFrameCount(AnimGrab);
+			double fps = _sprite.SpriteFrames.GetAnimationSpeed(AnimGrab);
+			if (count > 1 && fps > 0.1)
+			{
+				double total = 0.0;
+				for (int i = 0; i < count; i++)
+				{
+					total += _sprite.SpriteFrames.GetFrameDuration(AnimGrab, i) / fps;
+				}
+
+				if (total > 0.05)
+				{
+					return Mathf.Clamp((float)total, 0.10f, 0.65f);
+				}
+			}
+		}
+
+		return Mathf.Max(0.08f, LedgeClimbDuration);
+	}
+
+	// ---- HUD e Risorse -------------------------------------------------------------------------------------
 
 	private void CreateTopScreenHud()
 	{
@@ -754,12 +1148,12 @@ public partial class CharacterBody2d : CharacterBody2D
 			_lastDisplayedSpeed = speed;
 			_speedCounterLabel.Text = $"VELOCITÀ: {speed}";
 			Color speedCol = _isOverdriveDashing || _speedBoostTimer > 0f
-				? OverdriveDashTint
-				: (speed >= 1300
-					? new Color("#ff5cf4")
-					: (speed >= 980
-						? new Color("#4ef29b")
-						: (speed >= 760 ? new Color("#38f2ff") : new Color("#e8f4ff"))));
+			? OverdriveDashTint
+			: (speed >= 1300
+			? new Color("#ff5cf4")
+			: (speed >= 980
+			? new Color("#4ef29b")
+			: (speed >= 760 ? new Color("#38f2ff") : new Color("#e8f4ff"))));
 			_speedCounterLabel.AddThemeColorOverride("font_color", speedCol);
 		}
 
@@ -777,8 +1171,8 @@ public partial class CharacterBody2d : CharacterBody2D
 			{
 				int pct = Mathf.RoundToInt(ratio * 100f);
 				_orbBarLabel.Text = ratio > 0.01f
-					? $"DASH: {pct}% (TIENI)"
-					: "DASH: 0%";
+				? $"DASH: {pct}% (TIENI)"
+				: "DASH: 0%";
 				_orbBarLabel.AddThemeColorOverride("font_color", ratio >= 0.99f ? new Color("#4ef29b") : OverdriveDashTint);
 			}
 		}
@@ -852,17 +1246,25 @@ public partial class CharacterBody2d : CharacterBody2D
 			Shape = _standingShape,
 			Exclude = _excludeRids
 		};
+		_ledgeRayQuery = new PhysicsRayQueryParameters2D
+		{
+			Exclude = _excludeRids,
+			CollideWithAreas = false,
+			CollideWithBodies = true
+		};
 
 		if (_collisionShape.Shape is RectangleShape2D rect)
 		{
 			_baseRectSize = rect.Size;
 			_baseShapeHalfHeight = rect.Size.Y * 0.5f;
+			_baseShapeHalfWidth = rect.Size.X * 0.5f;
 		}
 		else if (_collisionShape.Shape is CapsuleShape2D capsule)
 		{
 			_baseCapsuleHeight = capsule.Height;
 			_baseCapsuleRadius = capsule.Radius;
 			_baseShapeHalfHeight = capsule.Height * 0.5f;
+			_baseShapeHalfWidth = capsule.Radius;
 		}
 	}
 
@@ -882,8 +1284,8 @@ public partial class CharacterBody2d : CharacterBody2D
 			_slideTimer = SlideMaxDuration;
 			_slideGhostTimer = 0f;
 			_squashStretch = (HasSlideAnimation || HasCrouchAnimation)
-				? new Vector2(1.06f, 0.97f)
-				: new Vector2(1.16f, 0.90f);
+			? new Vector2(1.06f, 0.97f)
+			: new Vector2(1.16f, 0.90f);
 		}
 		else
 		{
@@ -891,14 +1293,14 @@ public partial class CharacterBody2d : CharacterBody2D
 			if (HasCrouchAnimation)
 			{
 				_squashStretch = crouch
-					? new Vector2(1.03f, 0.97f)
-					: new Vector2(0.97f, 1.03f);
+				? new Vector2(1.03f, 0.97f)
+				: new Vector2(0.97f, 1.03f);
 			}
 			else
 			{
 				_squashStretch = crouch
-					? new Vector2(1.12f, CrouchVisualScaleY)
-					: new Vector2(0.92f, 1.06f);
+				? new Vector2(1.12f, CrouchVisualScaleY)
+				: new Vector2(0.92f, 1.06f);
 			}
 		}
 	}
@@ -926,8 +1328,8 @@ public partial class CharacterBody2d : CharacterBody2D
 		{
 			float minHeight = _baseCapsuleRadius * 2.0f;
 			float targetHeight = crouch
-				? Mathf.Max(minHeight, _baseCapsuleHeight * CrouchHeightMultiplier)
-				: _baseCapsuleHeight;
+			? Mathf.Max(minHeight, _baseCapsuleHeight * CrouchHeightMultiplier)
+			: _baseCapsuleHeight;
 			float offsetY = (_baseCapsuleHeight - targetHeight) * 0.5f;
 			capsule.Height = targetHeight;
 			_collisionShape.Position = new Vector2(_baseCollisionPosition.X, _baseCollisionPosition.Y + offsetY);
@@ -1014,8 +1416,8 @@ public partial class CharacterBody2d : CharacterBody2D
 		{
 			SetCrouching(true);
 			_squashStretch = HasCrouchAnimation
-				? new Vector2(1.16f, 0.96f)
-				: new Vector2(1.28f, CrouchVisualScaleY * 0.92f);
+			? new Vector2(1.16f, 0.96f)
+			: new Vector2(1.28f, CrouchVisualScaleY * 0.92f);
 		}
 		else
 		{
@@ -1157,11 +1559,11 @@ public partial class CharacterBody2d : CharacterBody2D
 	private void UpdateRunTrail(bool onFloor)
 	{
 		bool isRunningOnFloor = EnableRunTrail
-			&& onFloor
-			&& _dashTimer <= 0f
-			&& !_isOverdriveDashing
-			&& !_isSliding
-			&& Mathf.Abs(Velocity.X) >= RunTrailMinSpeed;
+		&& onFloor
+		&& _dashTimer <= 0f
+		&& !_isOverdriveDashing
+		&& !_isSliding
+		&& Mathf.Abs(Velocity.X) >= RunTrailMinSpeed;
 
 		if (!isRunningOnFloor)
 		{
@@ -1269,7 +1671,11 @@ public partial class CharacterBody2d : CharacterBody2D
 		}
 
 		StringName targetAnim;
-		if (IsDashing && HasDashAnimation)
+		if (IsGrabbingLedge && HasGrabAnimation)
+		{
+			targetAnim = AnimGrab;
+		}
+		else if (IsDashing && HasDashAnimation)
 		{
 			targetAnim = AnimDash;
 		}
@@ -1315,8 +1721,8 @@ public partial class CharacterBody2d : CharacterBody2D
 		else if (_isCrouching)
 		{
 			targetSquash = HasCrouchAnimation
-				? Vector2.One
-				: new Vector2(1.05f, CrouchVisualScaleY);
+			? Vector2.One
+			: new Vector2(1.05f, CrouchVisualScaleY);
 		}
 
 		_squashStretch = _squashStretch.Lerp(targetSquash, Mathf.Clamp(dt * SquashStretchRecoverySpeed, 0f, 1f));
@@ -1355,6 +1761,7 @@ public partial class CharacterBody2d : CharacterBody2D
 		_postDashGraceTimer = 0f;
 		_isCrouchDashing = false;
 		_isOverdriveDashing = false;
+		CancelLedgeState(0f);
 		EndSlideVisuals();
 		FinishRunTrail();
 		SetDashInvulnerability(false);

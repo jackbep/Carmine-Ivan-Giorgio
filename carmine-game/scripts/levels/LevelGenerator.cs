@@ -7,12 +7,13 @@ using Godot;
 namespace CarmineGame.Levels;
 
 /// <summary>
-/// Generatore procedurale di livelli a 5 modalita':
+/// Generatore procedurale di livelli a 6 modalita':
 /// 1) Percorso Doppio (SX -> DX) con bivi alti/bassi e checkpoint.
 /// 2) Percorso Inverso (DX -> SX) con vento contrario.
 /// 3) Death Run (senza checkpoint, caduta = morte istantanea, tempo veloce).
 /// 4) Torre Verticale (scalata stile Doodle Jump con wrap laterale e molle).
-/// 5) Laser Chase (inseguimento con muro di corruzione letale alle spalle).
+/// 5) Void Chase (inseguimento con muro di corruzione letale alle spalle).
+/// 6) Corsa Continua (tratti lunghi pieni, lacune ampie con rampe e trappole diradate).
 /// </summary>
 public partial class LevelGenerator : Node2D
 {
@@ -22,7 +23,8 @@ public partial class LevelGenerator : Node2D
 		ReverseRun,
 		DeathRun,
 		VerticalTower,
-		LaserChase
+		LaserChase,
+		ContinuousRun
 	}
 
 	private readonly record struct MinimalPalette(
@@ -41,6 +43,8 @@ public partial class LevelGenerator : Node2D
 		string Subtitle,
 		Color Color,
 		Vector2 LocalSurfacePos);
+
+	private readonly record struct TowerSlot(float Left, float Right, float Y);
 
 	private struct Xorshift64
 	{
@@ -112,6 +116,7 @@ public partial class LevelGenerator : Node2D
 		public float Compress;
 		public float Cooldown;
 		public bool PlayerInside;
+		public bool ApplyHorizontalBoost;
 	}
 
 	private sealed class SurfacePlatformData
@@ -172,6 +177,7 @@ public partial class LevelGenerator : Node2D
 		public float Cooldown;
 		public float PulsePhase;
 		public bool PlayerInside;
+		public bool PreserveMomentum;
 	}
 
 	private sealed class PlatformSkin
@@ -181,8 +187,6 @@ public partial class LevelGenerator : Node2D
 		public Texture2D? CapRight;
 		public Texture2D? Plank;
 	}
-
-	private readonly record struct TowerSlot(float Left, float Right, float Y);
 
 	private static readonly MinimalPalette[] Palettes =
 	{
@@ -198,7 +202,8 @@ public partial class LevelGenerator : Node2D
 		StageMode.ReverseRun,
 		StageMode.DeathRun,
 		StageMode.VerticalTower,
-		StageMode.LaserChase
+		StageMode.LaserChase,
+		StageMode.ContinuousRun
 	};
 
 	private static readonly StageMode[] TowerExitModes =
@@ -206,7 +211,8 @@ public partial class LevelGenerator : Node2D
 		StageMode.StandardMultiPath,
 		StageMode.ReverseRun,
 		StageMode.DeathRun,
-		StageMode.LaserChase
+		StageMode.LaserChase,
+		StageMode.ContinuousRun
 	};
 
 	private static readonly Dictionary<StageMode, float> ModeWeights = new()
@@ -215,7 +221,8 @@ public partial class LevelGenerator : Node2D
 		{ StageMode.ReverseRun, 1.0f },
 		{ StageMode.DeathRun, 1.0f },
 		{ StageMode.VerticalTower, 1.0f },
-		{ StageMode.LaserChase, 1.0f }
+		{ StageMode.LaserChase, 1.0f },
+		{ StageMode.ContinuousRun, 1.0f }
 	};
 
 	private static readonly Color PortalColorForward = new("#38f2ff");
@@ -223,6 +230,7 @@ public partial class LevelGenerator : Node2D
 	private static readonly Color PortalColorDeathRun = new("#ff3b5c");
 	private static readonly Color PortalColorTower = new("#ffbe3b");
 	private static readonly Color PortalColorChase = new("#ff8c38");
+	private static readonly Color PortalColorContinuous = new("#4ef29b");
 	private static readonly Color CrouchNeonActive = new("#4ef29b");
 	private static readonly Color CrouchNeonSpent = new(0.32f, 0.36f, 0.44f, 0.55f);
 	private static readonly Color WarningAmber = new("#ffbe3b");
@@ -239,7 +247,8 @@ public partial class LevelGenerator : Node2D
 	private const uint PlayerSensorMask = 1u | 2u;
 	private const float PlatformThickness = 14f;
 	private const float OneWayThickness = 7f;
-	private const float CrouchGateClearance = 46f;
+	private const float CrouchGateClearance = 36f;
+	private const float ContinuousCrouchGateClearance = 46f;
 	private const int UnconstrainedCameraLimit = 10_000_000;
 	private const string BackgroundRoot = "res://resources/sprites/backgrounds";
 		private const string PlatformTextureRoot = "res://resources/sprites/platforms";
@@ -337,6 +346,11 @@ public partial class LevelGenerator : Node2D
 			private readonly List<TowerSlot> _towerSlots = new();
 
 			private Node2D? _corruptedBoundaryVisual;
+			private bool _hasCorruptedEndBoundary;
+			private Vector2 _corruptedEndBoundaryLocalPos;
+			private bool _corruptedEndIsCeiling;
+			private bool _corruptedEndReverseLeft;
+
 			private Node2D? _corruptedChaseWall;
 			private Node2D? _corruptedChaseVisual;
 			private float _corruptedChaseX;
@@ -351,6 +365,7 @@ public partial class LevelGenerator : Node2D
 			private Vector2 _respawn;
 			private Vector2 _bodyOffset;
 			private float _halfHeight = 29f;
+			private float _halfWidth = 14f;
 			private float _killGlobalY;
 			private float _towerLeftGlobalX;
 			private float _towerRightGlobalX;
@@ -378,6 +393,8 @@ public partial class LevelGenerator : Node2D
 
 			public int LevelNumber => _levelNumber;
 			public StageMode CurrentMode => _currentMode;
+
+			// ---- Ciclo di Vita Godot -------------------------------------------------------------------------------
 
 			public override void _Ready()
 			{
@@ -513,6 +530,10 @@ public partial class LevelGenerator : Node2D
 				{
 					switch (dbg.PhysicalKeycode)
 					{
+						case Key.F7:
+							_nextRequestedMode = StageMode.ContinuousRun;
+							CallDeferred(MethodName.StartLevel);
+							break;
 						case Key.F8:
 							_nextRequestedMode = StageMode.LaserChase;
 							CallDeferred(MethodName.StartLevel);
@@ -569,11 +590,16 @@ public partial class LevelGenerator : Node2D
 				UpdateCorruptedChaseWall(dt);
 				UpdateExtraHazards(dt);
 
+				if (CheckCorruptedEndBoundaryTrigger())
+				{
+					return;
+				}
+
 				if (_currentMode == StageMode.VerticalTower)
 				{
 					HandleTowerWrapAndAbyss();
 				}
-				else if (_currentMode is StageMode.StandardMultiPath or StageMode.ReverseRun && Player.IsOnFloor())
+				else if (_currentMode is StageMode.StandardMultiPath or StageMode.ReverseRun or StageMode.ContinuousRun && Player.IsOnFloor())
 				{
 					UpdateCheckpoint();
 				}
@@ -583,6 +609,8 @@ public partial class LevelGenerator : Node2D
 					HandleVoidFall();
 				}
 			}
+
+			// ---- Avvio e Transizione Livello -----------------------------------------------------------------------
 
 			public void StartLevel()
 			{
@@ -613,7 +641,16 @@ public partial class LevelGenerator : Node2D
 																												 PortalColorReverse,
 															  new Color("#ff3b5c"),
 																												 "06_inverse_violet"),
-																												 _ => Palettes[rng.RangeInt(0, Palettes.Length)]
+																												 StageMode.ContinuousRun => new MinimalPalette(
+																													 "CONTINUUM // RIDGE",
+																		   new Color("#0a0d0c"),
+																																							   new Color(0.31f, 0.95f, 0.61f, 0.036f),
+																																							   new Color("#131b18"),
+																																							   new Color("#23332d"),
+																																							   PortalColorContinuous,
+																		   new Color("#ff4757"),
+																																							   "02_graphite_mint"),
+																																							   _ => Palettes[rng.RangeInt(0, Palettes.Length)]
 				};
 
 				_activeTwist = ResolveBiomeTwist();
@@ -633,21 +670,24 @@ public partial class LevelGenerator : Node2D
 					Vitality.IsDecayPaused = false;
 				}
 
-				if (_currentMode == StageMode.VerticalTower)
+				switch (_currentMode)
 				{
-					BuildVerticalTowerStage(ref rng);
-				}
-				else
-				{
-					bool isReverse = _currentMode == StageMode.ReverseRun;
-					bool isDeathRun = _currentMode is StageMode.DeathRun or StageMode.LaserChase;
-					BuildHorizontalMultiPathStage(ref rng, isDeathRun, isReverse);
+					case StageMode.VerticalTower:
+						BuildVerticalTowerStage(ref rng);
+						break;
+					case StageMode.ContinuousRun:
+						BuildContinuousFloorStage(ref rng);
+						break;
+					default:
+						bool isReverse = _currentMode == StageMode.ReverseRun;
+						bool isDeathRun = _currentMode is StageMode.DeathRun or StageMode.LaserChase;
+						BuildHorizontalMultiPathStage(ref rng, isDeathRun, isReverse);
+						break;
 				}
 
 				ApplyBiomePhysicsToPlayer();
 				SetupExtraHazards(ref rng);
 
-				// In LaserChase sostituiamo il laser dietro al player con l'onda di corruzione nera piena
 				if (_currentMode == StageMode.LaserChase)
 				{
 					SpawnCorruptedChaseWall();
@@ -676,6 +716,7 @@ public partial class LevelGenerator : Node2D
 				{
 					StageMode.LaserChase => DeathRunClearBonus + 2f,
 					StageMode.DeathRun => DeathRunClearBonus,
+					StageMode.ContinuousRun => ClearBonus + 2f,
 					_ => ClearBonus
 				};
 
@@ -689,66 +730,61 @@ public partial class LevelGenerator : Node2D
 				CallDeferred(MethodName.StartLevel);
 			}
 
-			private void BuildHorizontalMultiPathStage(ref Xorshift64 rng, bool isDeathRun, bool isReverse)
+			// ---- Modalita' 6: Corsa Continua -----------------------------------------------------------------------
+
+			private void BuildContinuousFloorStage(ref Xorshift64 rng)
 			{
 				var checkpoints = new List<Checkpoint>();
-				float dir = isReverse ? -1f : 1f;
+				const float dir = 1f;
 
 				const float startX = 0f;
 				const float startY = 0f;
-				const float startFloorWidth = 660f;
+				const float startFloorWidth = 680f;
 				CreateContinuousFloorSegment(startX, startY, startFloorWidth, _palette.Accent, 0);
 				_respawn = ToGlobal(new Vector2(startX, startY - PlatformThickness * 0.5f));
 				PlacePlayer(_respawn, dir);
 
-				PopulatePlatformObstacles(startX + dir * 180f, startY, 260f, isDeathRun, false, dir, ref rng);
+				PopulateContinuousObstacles(startX + dir * 200f, startY, 240f, dir, ref rng);
 
 				float cursorX = startX + dir * (startFloorWidth * 0.5f);
 				float currentY = startY;
 				float minY = startY - 380f;
 				float maxY = startY + 320f;
 
-				int tracts = isDeathRun ? 15 : 13;
+				const int tracts = 12;
 
 				for (int i = 0; i < tracts; i++)
 				{
-					// ~68% delle volte il pavimento si interrompe con una lacuna e riparte piu' in alto o piu' in basso;
-					// ~32% delle volte prosegue continuo in piano (o con un leggero salto verso il basso)
-					bool hasGap = i == 0 || rng.NextFloat() < (isDeathRun ? 0.74f : 0.66f);
+					bool isLongDetachedTract = i > 0 && rng.NextFloat() < 0.38f;
+					bool hasGap = isLongDetachedTract || i == 0 || rng.NextFloat() < 0.72f;
 
 					float gap = 0f;
 					float deltaY = 0f;
 
 					if (hasGap)
 					{
-						// Scegliamo se ripartire piu' in alto, piu' in basso o alla stessa quota
 						float heightRoll = rng.NextFloat();
 						if (heightRoll < 0.44f)
 						{
-							// Riparte piu' in alto
-							deltaY = -rng.Range(45f, 128f);
+							deltaY = -rng.Range(45f, 125f);
 						}
 						else if (heightRoll < 0.86f)
 						{
-							// Riparte piu' in basso
 							deltaY = rng.Range(48f, 145f);
 						}
 						else
 						{
-							// Riparte circa alla stessa altezza
 							deltaY = rng.Range(-22f, 22f);
 						}
 					}
 					else
 					{
-						// Pavimento continuo: resto in piano o scendo leggermente senza creare muri verticali
 						deltaY = rng.NextFloat() < 0.30f ? rng.Range(24f, 44f) : 0f;
 					}
 
 					float nextY = Mathf.Clamp(currentY + deltaY, minY, maxY);
 					float actualDeltaY = nextY - currentY;
 
-					// Se siamo arrivati al limite superiore/inferiore e il dislivello si e' azzerato, invertiamo la direzione verticale
 					if (hasGap && Mathf.Abs(actualDeltaY) < 18f && (Mathf.IsEqualApprox(nextY, minY) || Mathf.IsEqualApprox(nextY, maxY)))
 					{
 						deltaY = Mathf.IsEqualApprox(nextY, minY) ? rng.Range(65f, 125f) : -rng.Range(65f, 125f);
@@ -758,44 +794,50 @@ public partial class LevelGenerator : Node2D
 
 					if (hasGap)
 					{
-						if (actualDeltaY < -44f)
+						if (isLongDetachedTract)
 						{
-							// Riparte molto piu' in alto: lacuna media e Launch Pad sensata sul bordo per raggiungerla!
-							gap = rng.Range(225f, 315f);
+							gap = rng.Range(320f, 460f);
+							float padX = cursorX - dir * 28f;
+							float launchSpeed = Mathf.Clamp(720f + Mathf.Max(0f, -actualDeltaY) * 1.2f, 730f, 860f);
+							SpawnSpringPad(padX, currentY - PlatformThickness * 0.5f, launchSpeed, wideAndBoosted: true);
+							float arcPeakY = Mathf.Min(currentY, nextY) - 110f;
+							SpawnOrbArc(padX + dir * (gap * 0.52f), arcPeakY, dir);
+						}
+						else if (actualDeltaY < -44f)
+						{
+							gap = rng.Range(235f, 325f);
 							float padX = cursorX - dir * 28f;
 							float launchSpeed = Mathf.Clamp(690f + Mathf.Abs(actualDeltaY) * 1.15f, 720f, 840f);
-							SpawnSpringPad(padX, currentY - PlatformThickness * 0.5f, launchSpeed);
+							SpawnSpringPad(padX, currentY - PlatformThickness * 0.5f, launchSpeed, wideAndBoosted: true);
 							SpawnOrbArc(padX + dir * (gap * 0.55f), nextY - 58f, dir);
 						}
 						else if (actualDeltaY < -18f)
 						{
-							// Salita moderata raggiunta con salto normale/doppio salto
-							gap = rng.Range(200f, 275f);
+							gap = rng.Range(210f, 285f);
 							SpawnOrbArc(cursorX + dir * (gap * 0.5f), nextY - 46f, dir);
 						}
 						else if (actualDeltaY > 40f)
 						{
-							// Riparte piu' in basso: lacuna piu' ampia sfruttando la caduta
-							gap = rng.Range(245f, 385f);
+							gap = rng.Range(255f, 395f);
 							SpawnOrbArc(cursorX + dir * (gap * 0.45f), Mathf.Lerp(currentY, nextY, 0.35f) - 42f, dir);
 						}
 						else
 						{
-							// Stessa altezza: se la lacuna e' larga mettiamo una Launch Pad o un Boost Ring sul bordo
-							gap = rng.Range(215f, isDeathRun ? 390f : 355f);
-							if (gap >= 295f)
+							gap = rng.Range(225f, 365f);
+							if (gap >= 300f)
 							{
 								if (rng.NextFloat() < 0.65f)
 								{
 									float padX = cursorX - dir * 28f;
-									SpawnSpringPad(padX, currentY - PlatformThickness * 0.5f, 725f);
+									SpawnSpringPad(padX, currentY - PlatformThickness * 0.5f, 725f, wideAndBoosted: true);
 									SpawnOrbArc(padX + dir * (gap * 0.52f), currentY - 125f, dir);
 								}
 								else
 								{
 									SpawnBoostRing(
 										new Vector2(cursorX + dir * (gap * 0.5f), currentY - 46f),
-										new Vector2(dir * 540f, -400f));
+												   new Vector2(dir * 540f, -400f),
+												   preserveMomentum: true);
 								}
 							}
 							else
@@ -806,7 +848,9 @@ public partial class LevelGenerator : Node2D
 					}
 
 					currentY = nextY;
-					float floorWidth = rng.Range(560f, 960f);
+					float floorWidth = isLongDetachedTract
+					? rng.Range(1150f, 1650f)
+					: rng.Range(520f, 860f);
 					float floorCenterX = cursorX + dir * (gap + floorWidth * 0.5f);
 
 					int specialSurface = rng.NextFloat() < 0.22f ? rng.RangeInt(1, 4) : 0;
@@ -820,33 +864,32 @@ public partial class LevelGenerator : Node2D
 
 					CreateContinuousFloorSegment(floorCenterX, currentY, floorWidth, topCol, specialSurface);
 
-					if (!isDeathRun && i % 4 == 3)
+					if (i % 4 == 3)
 					{
-						float safeZoneWidth = 180f;
+						float safeZoneWidth = 190f;
 						float safeX = floorCenterX - dir * (floorWidth * 0.5f - safeZoneWidth * 0.5f);
 						AddCheckpointFromPlatform(checkpoints, safeX, currentY, safeZoneWidth);
 
-						float obstacleSpan = floorWidth - safeZoneWidth - 40f;
+						float obstacleSpan = floorWidth - safeZoneWidth - 60f;
 						float obstacleCenterX = floorCenterX + dir * (safeZoneWidth * 0.5f);
-						PopulatePlatformObstacles(obstacleCenterX, currentY, obstacleSpan, isDeathRun, false, dir, ref rng);
+						PopulateContinuousObstacles(obstacleCenterX, currentY, obstacleSpan, dir, ref rng);
 					}
 					else
 					{
-						PopulatePlatformObstacles(floorCenterX, currentY, floorWidth, isDeathRun, false, dir, ref rng);
+						PopulateContinuousObstacles(floorCenterX, currentY, floorWidth, dir, ref rng);
 					}
 
 					cursorX = floorCenterX + dir * (floorWidth * 0.5f);
 				}
 
-				// Tratto finale fino al bordo della corruzione
 				const float runwayWidth = 520f;
 				float runwayCenterX = cursorX + dir * (runwayWidth * 0.5f);
 				CreateContinuousFloorSegment(runwayCenterX, currentY, runwayWidth, _palette.Accent, 0);
 
 				float boundaryX = runwayCenterX + dir * (runwayWidth * 0.5f + 35f);
-				SpawnCorruptedEndBoundary(new Vector2(boundaryX, currentY - 120f), horizontalCeiling: false, reverseLeft: isReverse);
+				SpawnCorruptedEndBoundary(new Vector2(boundaryX, currentY - 120f), horizontalCeiling: false, reverseLeft: false);
 
-				_checkpoints = isDeathRun ? Array.Empty<Checkpoint>() : checkpoints.ToArray();
+				_checkpoints = checkpoints.ToArray();
 				_killGlobalY = ToGlobal(new Vector2(0f, maxY + 340f)).Y;
 
 				SetupCameraForHorizontalStage();
@@ -888,7 +931,474 @@ public partial class LevelGenerator : Node2D
 				SpawnOrb(new Vector2(peakX + dir * 48f, peakY + 24f));
 			}
 
-			// ---- Muro di Corruzione Inseguitore (Laser Chase senza vuoto dietro) ------------------------------------
+			private void PopulateContinuousObstacles(
+				float platX,
+				float platY,
+				float width,
+				float dir,
+				ref Xorshift64 rng)
+			{
+				float usableWidth = width - 110f;
+				if (usableWidth < 150f)
+				{
+					return;
+				}
+
+				int slots = Mathf.Max(1, Mathf.FloorToInt(usableWidth / 300f));
+				float slotWidth = usableWidth / slots;
+				float leftStart = platX - usableWidth * 0.5f;
+				int lastKind = -1;
+
+				for (int s = 0; s < slots; s++)
+				{
+					if (rng.NextFloat() < 0.28f)
+					{
+						lastKind = -1;
+						continue;
+					}
+
+					float slotCenterX = leftStart + slotWidth * (s + 0.5f);
+					lastKind = SpawnContinuousSlotObstacle(slotCenterX, platY, slotWidth, dir, lastKind, ref rng);
+				}
+			}
+
+			private int SpawnContinuousSlotObstacle(
+				float slotX,
+				float platY,
+				float slotWidth,
+				float dir,
+				int lastKind,
+				ref Xorshift64 rng)
+			{
+				float surfaceY = platY - PlatformThickness * 0.5f;
+
+				if (rng.NextFloat() < 0.35f && TrySpawnExtraObstacle(slotX, platY, slotWidth, false, false, dir, ref rng))
+				{
+					return 9;
+				}
+
+				float roll = rng.NextFloat();
+
+				if (lastKind != 1 && slotWidth >= 145f && roll < 0.24f)
+				{
+					SpawnCrouchGate(slotX, surfaceY, wideClearance: true);
+					SpawnOrb(new Vector2(slotX + dir * 38f, surfaceY - 18f));
+					return 1;
+				}
+
+				if (lastKind != 2 && slotWidth >= 175f && roll < 0.45f)
+				{
+					SpawnTrackSaw(slotX, surfaceY - 18f, Mathf.Min(105f, slotWidth * 0.28f), 17f, 2.2f, rng.Range(0f, Mathf.Tau));
+					return 2;
+				}
+
+				if (lastKind != 3 && roll < 0.66f)
+				{
+					SpawnPulseLaser(slotX, surfaceY, 108f, rng.Range(0f, 2f), 2.5f);
+					return 3;
+				}
+
+				if (lastKind != 4 && slotWidth >= 145f && roll < 0.86f)
+				{
+					SpawnRetractableSpikes(slotX, surfaceY, Mathf.Min(100f, slotWidth * 0.38f), rng.Range(0f, 2f), largeSpikes: true);
+					return 4;
+				}
+
+				if (EnemyScene is not null && slotWidth >= 175)
+				{
+					SpawnEnemyOnPlatform(slotX, surfaceY, slotWidth);
+					return 5;
+				}
+
+				SpawnPulseLaser(slotX, surfaceY, 108f, rng.Range(0f, 2f), 2.5f);
+				return 3;
+			}
+
+			// ---- Modalita' 1, 2, 3, 5: Percorsi Orizzontali --------------------------------------------------------
+
+			private void BuildHorizontalMultiPathStage(ref Xorshift64 rng, bool isDeathRun, bool isReverse)
+			{
+				var checkpoints = new List<Checkpoint>();
+				float dir = isReverse ? -1f : 1f;
+
+				const float startX = 0f;
+				const float startY = 0f;
+				const float startPlatformWidth = 460f;
+				CreateStaticPlatform(startX, startY, startPlatformWidth, _palette.Accent, false);
+				_respawn = ToGlobal(new Vector2(startX, startY - PlatformThickness * 0.5f));
+				PlacePlayer(_respawn, dir);
+
+				float cursorX = startX + dir * (startPlatformWidth * 0.5f);
+				float mainY = startY;
+				float minY = startY - 260f;
+				float maxY = startY + 220f;
+
+				int segments = isDeathRun ? StageSegments + 2 : StageSegments;
+				float gapScale = isDeathRun ? 1.24f : 1.15f;
+
+				for (int i = 0; i < segments; i++)
+				{
+					bool allowBranch = !isDeathRun && i >= 1 && i <= segments - 2 && rng.NextFloat() < BranchRouteChance;
+
+					if (allowBranch)
+					{
+						int branchSteps = rng.RangeInt(2, 4);
+						float upperX = cursorX;
+						float lowerX = cursorX;
+						float upperY = mainY - rng.Range(95f, 125f);
+						float lowerY = mainY + rng.Range(75f, 110f);
+
+						for (int s = 0; s < branchSteps; s++)
+						{
+							float gap = rng.Range(MinHorizontalGap * 1.22f, MaxHorizontalGap * 1.28f);
+							float width = rng.Range(350f, 540f);
+							upperY = Mathf.Clamp(upperY + rng.Range(-70f, 65f), minY - 140f, mainY - 45f);
+							float platX = upperX + dir * (gap + width * 0.5f);
+
+							if (gap > 235f)
+							{
+								SpawnBoostRing(new Vector2(upperX + dir * (gap * 0.5f), upperY - 36f), new Vector2(dir * 490f, -395f));
+							}
+
+							if (s == 1 && rng.NextFloat() < 0.40f)
+							{
+								CreateMovingPlatform(platX, upperY, width * 0.65f, new Vector2(55f, 0f), 2.4f, rng.Range(0f, Mathf.Tau));
+							}
+							else if (rng.NextFloat() < 0.25f)
+							{
+								CreateBlinkPlatform(platX, upperY, width * 0.65f, 2.2f, rng.Range(0f, 2f));
+							}
+							else
+							{
+								CreateStaticPlatform(platX, upperY, width, _palette.Accent, false);
+								PopulatePlatformObstacles(platX, upperY, width, isDeathRun, false, dir, ref rng);
+							}
+
+							upperX = platX + dir * (width * 0.5f);
+						}
+
+						for (int s = 0; s < branchSteps; s++)
+						{
+							float gap = rng.Range(MinHorizontalGap * 1.15f, MaxHorizontalGap * 1.20f);
+							float width = rng.Range(540f, 820f);
+							lowerY = Mathf.Clamp(lowerY + rng.Range(-55f, 75f), mainY + 40f, maxY + 140f);
+							float platX = lowerX + dir * (gap + width * 0.5f);
+
+							int specialSurface = rng.NextFloat() < 0.32f ? rng.RangeInt(1, 4) : 0;
+							Color topCol = specialSurface switch
+							{
+								1 => new Color("#7ce8ff"),
+								2 => new Color("#4ef29b"),
+								3 => new Color("#b86bff"),
+								_ => _palette.Accent
+							};
+
+							CreateStaticPlatform(platX, lowerY, width, topCol, false, specialSurface);
+							PopulatePlatformObstacles(platX, lowerY, width, isDeathRun, true, dir, ref rng);
+
+							lowerX = platX + dir * (width * 0.5f);
+						}
+
+						float furtherEdge = isReverse ? Mathf.Min(upperX, lowerX) : Mathf.Max(upperX, lowerX);
+						cursorX = furtherEdge + dir * rng.Range(165f, 225f);
+
+						const float hubWidth = 460f;
+						float hubX = cursorX + dir * (hubWidth * 0.5f);
+						CreateStaticPlatform(hubX, mainY, hubWidth, _palette.Accent, false);
+						AddCheckpointFromPlatform(checkpoints, hubX, mainY, hubWidth);
+						cursorX = hubX + dir * (hubWidth * 0.5f);
+					}
+					else
+					{
+						float gap = rng.Range(MinHorizontalGap * gapScale, MaxHorizontalGap * gapScale);
+						float width = rng.Range(500f, 800f);
+						float deltaY = rng.Range(-MaxStepUpHeight, MaxStepDownHeight);
+						mainY = Mathf.Clamp(mainY + deltaY, minY, maxY);
+						float platX = cursorX + dir * (gap + width * 0.5f);
+
+						if (gap > 235f)
+						{
+							SpawnBoostRing(new Vector2(cursorX + dir * (gap * 0.5f), mainY - 38f), new Vector2(dir * 490f, -395f));
+						}
+
+						float roll = rng.NextFloat();
+						if (roll < 0.12f && i > 0)
+						{
+							CreateCrumblePlatform(platX, mainY, width * 0.6f);
+						}
+						else if (roll < 0.22f && i > 0)
+						{
+							CreateMovingPlatform(platX, mainY, width * 0.6f, new Vector2(0f, 52f), 2.3f, rng.Range(0f, Mathf.Tau));
+						}
+						else
+						{
+							CreateStaticPlatform(platX, mainY, width, _palette.Accent, false);
+							if (!isDeathRun && i % 3 == 2 && width >= 240f)
+							{
+								AddCheckpointFromPlatform(checkpoints, platX, mainY, width);
+								PopulatePlatformObstacles(platX + dir * (width * 0.22f), mainY, width * 0.48f, isDeathRun, false, dir, ref rng);
+							}
+							else
+							{
+								PopulatePlatformObstacles(platX, mainY, width, isDeathRun, false, dir, ref rng);
+							}
+						}
+
+						cursorX = platX + dir * (width * 0.5f);
+					}
+				}
+
+				const float runwayWidth = 420f;
+				float runwayGap = rng.Range(145f, 185f);
+				float runwayCenterX = cursorX + dir * (runwayGap + runwayWidth * 0.5f);
+				CreateStaticPlatform(runwayCenterX, mainY, runwayWidth, _palette.Accent, false);
+
+				float boundaryX = runwayCenterX + dir * (runwayWidth * 0.5f + 35f);
+				SpawnCorruptedEndBoundary(new Vector2(boundaryX, mainY - 120f), horizontalCeiling: false, reverseLeft: isReverse);
+
+				_checkpoints = isDeathRun ? Array.Empty<Checkpoint>() : checkpoints.ToArray();
+				_killGlobalY = ToGlobal(new Vector2(0f, maxY + 300f)).Y;
+
+				SetupCameraForHorizontalStage();
+			}
+
+			// ---- Modalita' 4: Torre Verticale ----------------------------------------------------------------------
+
+			private void BuildVerticalTowerStage(ref Xorshift64 rng)
+			{
+				float halfW = TowerWidth * 0.5f;
+				float wallLimit = halfW - TowerWallMargin;
+				_towerLeftGlobalX = ToGlobal(new Vector2(-halfW, 0f)).X;
+				_towerRightGlobalX = ToGlobal(new Vector2(halfW, 0f)).X;
+				_towerSlots.Clear();
+
+				CreateStaticPlatform(0f, 0f, TowerWidth, _palette.Accent, false);
+				RegisterTowerSlot(-halfW, halfW, 0f);
+				_respawn = ToGlobal(new Vector2(0f, -PlatformThickness * 0.5f));
+				_towerHighestGlobalY = _respawn.Y;
+				PlacePlayer(_respawn, 1f);
+
+				float currentY = 0f;
+				float targetTopY = -TowerHeight;
+				float prevX = 0f;
+				int stepIndex = 0;
+
+				while (currentY > targetTopY + 110f)
+				{
+					float gapY = rng.Range(TowerMinGapY, TowerMaxGapY);
+					if (currentY - gapY <= targetTopY + 105f)
+					{
+						gapY = Mathf.Max(68f, currentY - (targetTopY + 88f));
+					}
+
+					currentY -= gapY;
+					stepIndex++;
+
+					bool isNearSummit = currentY <= targetTopY + 110f;
+					float width = isNearSummit ? rng.Range(320f, 420f) : rng.Range(270f, 410f);
+					float roll = isNearSummit ? 1.0f : rng.NextFloat();
+
+					bool isMoving = roll < 0.20f;
+					float travel = isMoving ? rng.Range(55f, 95f) : 0f;
+					float reachHalf = width * 0.5f + travel;
+
+					float minAllowedX = -wallLimit + reachHalf;
+					float maxAllowedX = wallLimit - reachHalf;
+					float minReachX = Mathf.Max(minAllowedX, prevX - 240f);
+					float maxReachX = Mathf.Min(maxAllowedX, prevX + 240f);
+					if (minReachX > maxReachX)
+					{
+						minReachX = maxReachX = Mathf.Clamp(prevX, minAllowedX, maxAllowedX);
+					}
+
+					float x = rng.Range(minReachX, maxReachX);
+					for (int attempt = 0; attempt < 8 && !IsTowerSlotFree(x - reachHalf, x + reachHalf, currentY); attempt++)
+					{
+						x = rng.Range(minReachX, maxReachX);
+					}
+
+					prevX = x;
+					float mainLeft = x - reachHalf;
+					float mainRight = x + reachHalf;
+					RegisterTowerSlot(mainLeft, mainRight, currentY);
+
+					if (isMoving)
+					{
+						CreateMovingPlatform(x, currentY, width, new Vector2(travel, 0f), 2.3f, rng.Range(0f, Mathf.Tau));
+					}
+					else if (roll < 0.28f)
+					{
+						CreateCrumblePlatform(x, currentY, width);
+					}
+					else
+					{
+						CreateStaticPlatform(x, currentY, width, _palette.Accent, true);
+
+						if (!isNearSummit && rng.NextFloat() < 0.24f)
+						{
+							SpawnSpringPad(x, currentY - OneWayThickness * 0.5f, TowerSpringJumpSpeed);
+						}
+						else
+						{
+							TrySpawnTowerHazard(x, currentY, width, ref rng);
+							if (rng.NextFloat() < 0.34f)
+							{
+								SpawnOrb(new Vector2(x + rng.Range(-width * 0.25f, width * 0.25f), currentY - OneWayThickness * 0.5f - 18f));
+							}
+						}
+					}
+
+					bool needSafetyAlt = roll < 0.30f || (stepIndex % 2 == 0 && rng.NextFloat() < 0.78f);
+					if (needSafetyAlt)
+					{
+						TryPlaceTowerAlternative(ref rng, x, mainLeft, mainRight, currentY, wallLimit);
+					}
+				}
+
+				float summitY = targetTopY;
+				SpawnCorruptedEndBoundary(new Vector2(0f, summitY - 40f), horizontalCeiling: true, reverseLeft: false);
+				DrawTowerGuides(halfW, summitY);
+
+				_checkpoints = Array.Empty<Checkpoint>();
+				_killGlobalY = ToGlobal(new Vector2(0f, 260f)).Y;
+
+				SetupCameraForTower(halfW);
+			}
+
+			private void TryPlaceTowerAlternative(ref Xorshift64 rng, float mainX, float mainLeft, float mainRight, float currentY, float wallLimit)
+			{
+				float altWidth = rng.Range(220f, 320f);
+				float altHalf = altWidth * 0.5f;
+
+				float leftMin = -wallLimit + altHalf;
+				float leftMax = mainLeft - TowerClearX - altHalf;
+				float rightMin = mainRight + TowerClearX + altHalf;
+				float rightMax = wallLimit - altHalf;
+				bool leftOk = leftMax >= leftMin;
+				bool rightOk = rightMax >= rightMin;
+				if (!leftOk && !rightOk)
+				{
+					return;
+				}
+
+				bool useLeft = leftOk && (!rightOk || mainX > 0f);
+				float altX = useLeft ? rng.Range(leftMin, leftMax) : rng.Range(rightMin, rightMax);
+
+				float altY = currentY + rng.Range(-10f, 10f);
+				if (!IsTowerSlotFree(altX - altHalf, altX + altHalf, altY))
+				{
+					altY = currentY;
+					if (!IsTowerSlotFree(altX - altHalf, altX + altHalf, altY))
+					{
+						return;
+					}
+				}
+
+				RegisterTowerSlot(altX - altHalf, altX + altHalf, altY);
+				CreateStaticPlatform(altX, altY, altWidth, _palette.Accent.Lightened(0.15f), true);
+				TrySpawnTowerHazard(altX, altY, altWidth, ref rng);
+				if (rng.NextFloat() < 0.45f)
+				{
+					SpawnOrb(new Vector2(altX, altY - OneWayThickness * 0.5f - 18f));
+				}
+			}
+
+			private void RegisterTowerSlot(float left, float right, float y) => _towerSlots.Add(new TowerSlot(left, right, y));
+
+			private bool IsTowerSlotFree(float left, float right, float y)
+			{
+				for (int i = 0; i < _towerSlots.Count; i++)
+				{
+					TowerSlot s = _towerSlots[i];
+					if (Mathf.Abs(s.Y - y) < TowerClearY && left < s.Right + TowerClearX && right > s.Left - TowerClearX)
+					{
+						return false;
+					}
+				}
+
+				return true;
+			}
+
+			private void DrawTowerGuides(float halfW, float summitY)
+			{
+				if (_container is null)
+				{
+					return;
+				}
+
+				Color wallColor = new(_palette.Accent.R, _palette.Accent.G, _palette.Accent.B, 0.45f);
+				_container.AddChild(new Line2D
+				{
+					Points = new[] { new Vector2(-halfW, 140f), new Vector2(-halfW, summitY - 220f) },
+									Width = 2f,
+									DefaultColor = wallColor
+				});
+				_container.AddChild(new Line2D
+				{
+					Points = new[] { new Vector2(halfW, 140f), new Vector2(halfW, summitY - 220f) },
+									Width = 2f,
+									DefaultColor = wallColor
+				});
+
+				_towerAbyssLine = new Line2D
+				{
+					Points = new[] { new Vector2(-halfW, 240f), new Vector2(halfW, 240f) },
+					Width = 2f,
+					DefaultColor = new Color(_palette.Hazard, 0.75f)
+				};
+				_container.AddChild(_towerAbyssLine);
+			}
+
+			private void HandleTowerWrapAndAbyss()
+			{
+				if (Player is null)
+				{
+					return;
+				}
+
+				float bodyCenterX = Player.GlobalPosition.X + _bodyOffset.X;
+				float span = _towerRightGlobalX - _towerLeftGlobalX;
+				if (span > 0f)
+				{
+					if (bodyCenterX < _towerLeftGlobalX)
+					{
+						float overflow = _towerLeftGlobalX - bodyCenterX;
+						float wrappedCenterX = _towerRightGlobalX - Mathf.Min(overflow, span * 0.25f) - 2f;
+						Player.GlobalPosition = new Vector2(wrappedCenterX - _bodyOffset.X, Player.GlobalPosition.Y);
+					}
+					else if (bodyCenterX > _towerRightGlobalX)
+					{
+						float overflow = bodyCenterX - _towerRightGlobalX;
+						float wrappedCenterX = _towerLeftGlobalX + Mathf.Min(overflow, span * 0.25f) + 2f;
+						Player.GlobalPosition = new Vector2(wrappedCenterX - _bodyOffset.X, Player.GlobalPosition.Y);
+					}
+				}
+
+				if (Player.IsOnFloor() && Player.GlobalPosition.Y < _towerHighestGlobalY)
+				{
+					Node? floorCollider = Player.GetLastSlideCollision()?.GetCollider() as Node;
+					if (floorCollider is StaticBody2D)
+					{
+						_towerHighestGlobalY = Player.GlobalPosition.Y;
+						float safeX = Mathf.Clamp(bodyCenterX, _towerLeftGlobalX + 28f, _towerRightGlobalX - 28f);
+						_respawn = new Vector2(safeX, Player.GlobalPosition.Y + _bodyOffset.Y + _halfHeight);
+					}
+
+					float newKillY = Player.GlobalPosition.Y + 460f;
+					if (newKillY < _killGlobalY)
+					{
+						_killGlobalY = newKillY;
+					}
+				}
+
+				if (_towerAbyssLine is not null && IsInstanceValid(_towerAbyssLine))
+				{
+					float localY = ToLocal(new Vector2(0f, _killGlobalY)).Y;
+					_towerAbyssLine.Position = new Vector2(0f, localY - 240f);
+				}
+			}
+
+			// ---- Muro Inseguitore (Void Chase) ---------------------------------------------------------------------
 
 			private void SpawnCorruptedChaseWall()
 			{
@@ -897,7 +1407,6 @@ public partial class LevelGenerator : Node2D
 					return;
 				}
 
-				// Nascondiamo l'eventuale vecchio LaserWall creato da LevelHazards.cs così non c'è sovrapposizione
 				foreach (Node child in _container.GetChildren())
 				{
 					if (child is Node2D n && n.Name.ToString().Contains("Laser", StringComparison.OrdinalIgnoreCase))
@@ -962,7 +1471,6 @@ public partial class LevelGenerator : Node2D
 				float playerLocalX = ToLocal(Player.GlobalPosition).X;
 				float distance = playerLocalX - _corruptedChaseX;
 
-				// Rubber-banding morbido: se il player scappa molto lontano accelera leggermente, senza diventare ingiusto
 				float catchupBonus = distance > 620f ? (distance - 620f) * 0.45f : 0f;
 				_corruptedChaseX += (_corruptedChaseSpeed + catchupBonus) * dt;
 
@@ -988,12 +1496,10 @@ public partial class LevelGenerator : Node2D
 
 			private void DrawCorruptedChaseWall(Node2D canvas)
 			{
-				// Copre completamente tutto lo schermo dietro l'onda di corruzione (2800px a sinistra) così non si vede mai il vuoto
 				const float voidDepth = 2800f;
 				const float halfHeight = 1600f;
 				canvas.DrawRect(new Rect2(-voidDepth, -halfHeight, voidDepth, halfHeight * 2f), VoidBlack);
 
-				// Fronte d'avanzamento frastagliato / spezzato rivolto verso il player (verso destra)
 				const float step = 24f;
 				for (float y = -halfHeight; y < halfHeight; y += step)
 				{
@@ -1012,7 +1518,7 @@ public partial class LevelGenerator : Node2D
 				}
 			}
 
-			// ---- Bordo Corrotto Nero & Spezzato + Stanza Portali con Scalinata e Piedistalli ------------------------
+			// ---- Bordo Corrotto Finale e Stanza Portali -------------------------------------------------------------
 
 			private void SpawnCorruptedEndBoundary(Vector2 localPos, bool horizontalCeiling, bool reverseLeft)
 			{
@@ -1021,20 +1527,33 @@ public partial class LevelGenerator : Node2D
 					return;
 				}
 
+				_hasCorruptedEndBoundary = true;
+				_corruptedEndBoundaryLocalPos = localPos;
+				_corruptedEndIsCeiling = horizontalCeiling;
+				_corruptedEndReverseLeft = reverseLeft;
+
+				// Hitbox sottile e aderente al disegno visivo:
+				// - Orizzontale: 80px di spessore sull'asse X, estesa verticalmente verso l'alto e verso l'abisso
+				// - Torre Verticale: 60px di spessore sull'asse Y centrata sul soffitto visivo
+				Vector2 colliderOffset = horizontalCeiling
+				? new Vector2(0f, -22f)
+				: new Vector2(reverseLeft ? -28f : 28f, 400f);
+
 				var area = new Area2D
 				{
 					Name = "CorruptedEndBoundary",
 					Position = localPos,
 					CollisionLayer = 0,
-					CollisionMask = PlayerSensorMask,
+					CollisionMask = uint.MaxValue,
 					Monitorable = false
 				};
 
 				var shape = new CollisionShape2D
 				{
+					Position = colliderOffset,
 					Shape = horizontalCeiling
-					? new RectangleShape2D { Size = new Vector2(TowerWidth + 320f, 130f) }
-					: new RectangleShape2D { Size = new Vector2(130f, 2600f) }
+					? new RectangleShape2D { Size = new Vector2(TowerWidth + 160f, 60f) }
+					: new RectangleShape2D { Size = new Vector2(80f, 3600f) }
 				};
 				area.AddChild(shape);
 
@@ -1049,7 +1568,6 @@ public partial class LevelGenerator : Node2D
 					Amount = 55,
 					Lifetime = 1.6f,
 					Preprocess = 0.8f,
-					Explosiveness = 0.0f,
 					Randomness = 0.65f,
 					EmissionShape = CpuParticles2D.EmissionShapeEnum.Rectangle,
 					EmissionRectExtents = horizontalCeiling
@@ -1080,6 +1598,44 @@ public partial class LevelGenerator : Node2D
 						CallDeferred(MethodName.EnterPortalChoiceRoom, horizontalCeiling, reverseLeft);
 					}
 				});
+			}
+
+			private bool CheckCorruptedEndBoundaryTrigger()
+			{
+				if (!_hasCorruptedEndBoundary || Player is null || _inPortalRoom || _transitioningLevel || _isGameOver)
+				{
+					return false;
+				}
+
+				Vector2 playerLocalCenter = ToLocal(Player.GlobalPosition) + _bodyOffset;
+
+				bool crossed;
+				if (_corruptedEndIsCeiling)
+				{
+					// Scatta solo quando la testa del giocatore raggiunge il bordo inferiore del soffitto corrotto
+					float ceilingBottomY = _corruptedEndBoundaryLocalPos.Y + 8f;
+					crossed = playerLocalCenter.Y - _halfHeight <= ceilingBottomY;
+				}
+				else if (_corruptedEndReverseLeft)
+				{
+					// Scatta quando il lato sinistro del giocatore tocca il fronte del muro nero
+					float wallFrontX = _corruptedEndBoundaryLocalPos.X + 8f;
+					crossed = playerLocalCenter.X - _halfWidth <= wallFrontX;
+				}
+				else
+				{
+					// Scatta quando il lato destro del giocatore tocca il fronte del muro nero
+					float wallFrontX = _corruptedEndBoundaryLocalPos.X - 8f;
+					crossed = playerLocalCenter.X + _halfWidth >= wallFrontX;
+				}
+
+				if (!crossed)
+				{
+					return false;
+				}
+
+				EnterPortalChoiceRoom(_corruptedEndIsCeiling, _corruptedEndReverseLeft);
+				return true;
 			}
 
 			private void DrawCorruptedBoundary(Node2D canvas, bool horizontalCeiling, bool reverseLeft)
@@ -1522,251 +2078,22 @@ public partial class LevelGenerator : Node2D
 												"FUGGI DALLA CORRUZIONE (+14s)",
 																				   PortalColorChase,
 												  localSurfacePos),
-												  _ => new PortalSpec(
-													  StageMode.VerticalTower,
-								  "TORRE VERTICALE",
-								  "SCALATA DOODLE JUMP",
-								  PortalColorTower,
-								  localSurfacePos)
+												  StageMode.ContinuousRun => new PortalSpec(
+													  StageMode.ContinuousRun,
+													  "CORSA CONTINUA",
+													  "TRATTI LUNGHI • SALTI AMPI",
+													  PortalColorContinuous,
+													  localSurfacePos),
+													  _ => new PortalSpec(
+														  StageMode.VerticalTower,
+								   "TORRE VERTICALE",
+								   "SCALATA DOODLE JUMP",
+								   PortalColorTower,
+								   localSurfacePos)
 				};
 			}
 
-			private void BuildVerticalTowerStage(ref Xorshift64 rng)
-			{
-				float halfW = TowerWidth * 0.5f;
-				float wallLimit = halfW - TowerWallMargin;
-				_towerLeftGlobalX = ToGlobal(new Vector2(-halfW, 0f)).X;
-				_towerRightGlobalX = ToGlobal(new Vector2(halfW, 0f)).X;
-				_towerSlots.Clear();
-
-				CreateStaticPlatform(0f, 0f, TowerWidth, _palette.Accent, false);
-				RegisterTowerSlot(-halfW, halfW, 0f);
-				_respawn = ToGlobal(new Vector2(0f, -PlatformThickness * 0.5f));
-				_towerHighestGlobalY = _respawn.Y;
-				PlacePlayer(_respawn, 1f);
-
-				float currentY = 0f;
-				float targetTopY = -TowerHeight;
-				float prevX = 0f;
-				int stepIndex = 0;
-
-				while (currentY > targetTopY + 110f)
-				{
-					float gapY = rng.Range(TowerMinGapY, TowerMaxGapY);
-					if (currentY - gapY <= targetTopY + 105f)
-					{
-						gapY = Mathf.Max(68f, currentY - (targetTopY + 88f));
-					}
-
-					currentY -= gapY;
-					stepIndex++;
-
-					bool isNearSummit = currentY <= targetTopY + 110f;
-					float width = isNearSummit ? rng.Range(320f, 420f) : rng.Range(270f, 410f);
-					float roll = isNearSummit ? 1.0f : rng.NextFloat();
-
-					bool isMoving = roll < 0.20f;
-					float travel = isMoving ? rng.Range(55f, 95f) : 0f;
-					float reachHalf = width * 0.5f + travel;
-
-					float minAllowedX = -wallLimit + reachHalf;
-					float maxAllowedX = wallLimit - reachHalf;
-					float minReachX = Mathf.Max(minAllowedX, prevX - 240f);
-					float maxReachX = Mathf.Min(maxAllowedX, prevX + 240f);
-					if (minReachX > maxReachX)
-					{
-						minReachX = maxReachX = Mathf.Clamp(prevX, minAllowedX, maxAllowedX);
-					}
-
-					float x = rng.Range(minReachX, maxReachX);
-					for (int attempt = 0; attempt < 8 && !IsTowerSlotFree(x - reachHalf, x + reachHalf, currentY); attempt++)
-					{
-						x = rng.Range(minReachX, maxReachX);
-					}
-
-					prevX = x;
-					float mainLeft = x - reachHalf;
-					float mainRight = x + reachHalf;
-					RegisterTowerSlot(mainLeft, mainRight, currentY);
-
-					if (isMoving)
-					{
-						CreateMovingPlatform(x, currentY, width, new Vector2(travel, 0f), 2.3f, rng.Range(0f, Mathf.Tau));
-					}
-					else if (roll < 0.28f)
-					{
-						CreateCrumblePlatform(x, currentY, width);
-					}
-					else
-					{
-						CreateStaticPlatform(x, currentY, width, _palette.Accent, true);
-
-						if (!isNearSummit && rng.NextFloat() < 0.24f)
-						{
-							SpawnSpringPad(x, currentY - OneWayThickness * 0.5f, TowerSpringJumpSpeed);
-						}
-						else
-						{
-							TrySpawnTowerHazard(x, currentY, width, ref rng);
-							if (rng.NextFloat() < 0.34f)
-							{
-								SpawnOrb(new Vector2(x + rng.Range(-width * 0.25f, width * 0.25f), currentY - OneWayThickness * 0.5f - 18f));
-							}
-						}
-					}
-
-					bool needSafetyAlt = roll < 0.30f || (stepIndex % 2 == 0 && rng.NextFloat() < 0.78f);
-					if (needSafetyAlt)
-					{
-						TryPlaceTowerAlternative(ref rng, x, mainLeft, mainRight, currentY, wallLimit);
-					}
-				}
-
-				float summitY = targetTopY;
-				SpawnCorruptedEndBoundary(new Vector2(0f, summitY - 40f), horizontalCeiling: true, reverseLeft: false);
-				DrawTowerGuides(halfW, summitY);
-
-				_checkpoints = Array.Empty<Checkpoint>();
-				_killGlobalY = ToGlobal(new Vector2(0f, 260f)).Y;
-
-				SetupCameraForTower(halfW);
-			}
-
-			private void TryPlaceTowerAlternative(ref Xorshift64 rng, float mainX, float mainLeft, float mainRight, float currentY, float wallLimit)
-			{
-				float altWidth = rng.Range(220f, 320f);
-				float altHalf = altWidth * 0.5f;
-
-				float leftMin = -wallLimit + altHalf;
-				float leftMax = mainLeft - TowerClearX - altHalf;
-				float rightMin = mainRight + TowerClearX + altHalf;
-				float rightMax = wallLimit - altHalf;
-				bool leftOk = leftMax >= leftMin;
-				bool rightOk = rightMax >= rightMin;
-				if (!leftOk && !rightOk)
-				{
-					return;
-				}
-
-				bool useLeft = leftOk && (!rightOk || mainX > 0f);
-				float altX = useLeft ? rng.Range(leftMin, leftMax) : rng.Range(rightMin, rightMax);
-
-				float altY = currentY + rng.Range(-10f, 10f);
-				if (!IsTowerSlotFree(altX - altHalf, altX + altHalf, altY))
-				{
-					altY = currentY;
-					if (!IsTowerSlotFree(altX - altHalf, altX + altHalf, altY))
-					{
-						return;
-					}
-				}
-
-				RegisterTowerSlot(altX - altHalf, altX + altHalf, altY);
-				CreateStaticPlatform(altX, altY, altWidth, _palette.Accent.Lightened(0.15f), true);
-				TrySpawnTowerHazard(altX, altY, altWidth, ref rng);
-				if (rng.NextFloat() < 0.45f)
-				{
-					SpawnOrb(new Vector2(altX, altY - OneWayThickness * 0.5f - 18f));
-				}
-			}
-
-			private void RegisterTowerSlot(float left, float right, float y)
-			{
-				_towerSlots.Add(new TowerSlot(left, right, y));
-			}
-
-			private bool IsTowerSlotFree(float left, float right, float y)
-			{
-				for (int i = 0; i < _towerSlots.Count; i++)
-				{
-					TowerSlot s = _towerSlots[i];
-					if (Mathf.Abs(s.Y - y) < TowerClearY && left < s.Right + TowerClearX && right > s.Left - TowerClearX)
-					{
-						return false;
-					}
-				}
-
-				return true;
-			}
-
-			private void DrawTowerGuides(float halfW, float summitY)
-			{
-				if (_container is null)
-				{
-					return;
-				}
-
-				Color wallColor = new(_palette.Accent.R, _palette.Accent.G, _palette.Accent.B, 0.45f);
-				_container.AddChild(new Line2D
-				{
-					Points = new[] { new Vector2(-halfW, 140f), new Vector2(-halfW, summitY - 220f) },
-									Width = 2f,
-									DefaultColor = wallColor
-				});
-				_container.AddChild(new Line2D
-				{
-					Points = new[] { new Vector2(halfW, 140f), new Vector2(halfW, summitY - 220f) },
-									Width = 2f,
-									DefaultColor = wallColor
-				});
-
-				_towerAbyssLine = new Line2D
-				{
-					Points = new[] { new Vector2(-halfW, 240f), new Vector2(halfW, 240f) },
-					Width = 2f,
-					DefaultColor = new Color(_palette.Hazard, 0.75f)
-				};
-				_container.AddChild(_towerAbyssLine);
-			}
-
-			private void HandleTowerWrapAndAbyss()
-			{
-				if (Player is null)
-				{
-					return;
-				}
-
-				float bodyCenterX = Player.GlobalPosition.X + _bodyOffset.X;
-				float span = _towerRightGlobalX - _towerLeftGlobalX;
-				if (span > 0f)
-				{
-					if (bodyCenterX < _towerLeftGlobalX)
-					{
-						float overflow = _towerLeftGlobalX - bodyCenterX;
-						float wrappedCenterX = _towerRightGlobalX - Mathf.Min(overflow, span * 0.25f) - 2f;
-						Player.GlobalPosition = new Vector2(wrappedCenterX - _bodyOffset.X, Player.GlobalPosition.Y);
-					}
-					else if (bodyCenterX > _towerRightGlobalX)
-					{
-						float overflow = bodyCenterX - _towerRightGlobalX;
-						float wrappedCenterX = _towerLeftGlobalX + Mathf.Min(overflow, span * 0.25f) + 2f;
-						Player.GlobalPosition = new Vector2(wrappedCenterX - _bodyOffset.X, Player.GlobalPosition.Y);
-					}
-				}
-
-				if (Player.IsOnFloor() && Player.GlobalPosition.Y < _towerHighestGlobalY)
-				{
-					Node? floorCollider = Player.GetLastSlideCollision()?.GetCollider() as Node;
-					if (floorCollider is StaticBody2D)
-					{
-						_towerHighestGlobalY = Player.GlobalPosition.Y;
-						float safeX = Mathf.Clamp(bodyCenterX, _towerLeftGlobalX + 28f, _towerRightGlobalX - 28f);
-						_respawn = new Vector2(safeX, Player.GlobalPosition.Y + _bodyOffset.Y + _halfHeight);
-					}
-
-					float newKillY = Player.GlobalPosition.Y + 460f;
-					if (newKillY < _killGlobalY)
-					{
-						_killGlobalY = newKillY;
-					}
-				}
-
-				if (_towerAbyssLine is not null && IsInstanceValid(_towerAbyssLine))
-				{
-					float localY = ToLocal(new Vector2(0f, _killGlobalY)).Y;
-					_towerAbyssLine.Position = new Vector2(0f, localY - 240f);
-				}
-			}
+			// ---- Costruzione Piattaforme ---------------------------------------------------------------------------
 
 			private void CreateStaticPlatform(
 				float x,
@@ -2002,6 +2329,8 @@ public partial class LevelGenerator : Node2D
 						   bodyNode => { if (ReferenceEquals(bodyNode, Player)) crumble.PlayerInside = false; });
 			}
 
+			// ---- Popolamento e Creazione Ostacoli / Interattivi -----------------------------------------------------
+
 			private void PopulatePlatformObstacles(
 				float platX,
 				float platY,
@@ -2011,101 +2340,87 @@ public partial class LevelGenerator : Node2D
 				float dir,
 				ref Xorshift64 rng)
 			{
-				float usableWidth = width - 96f;
-				if (usableWidth < 130f)
-				{
-					return;
-				}
-
-				// Uno slot ogni ~255px per garantire tanti ostacoli lungo il pavimento continuo
-				int slots = Mathf.Max(1, Mathf.FloorToInt(usableWidth / 255f));
+				int slots = width >= 680f ? 2 : 1;
+				float usableWidth = width - 64f;
 				float slotWidth = usableWidth / slots;
 				float leftStart = platX - usableWidth * 0.5f;
-				int lastKind = -1;
 
 				for (int s = 0; s < slots; s++)
 				{
-					// Solo il 16% (o 10% in DeathRun) degli slot resta vuoto
-					if (rng.NextFloat() < (isDeathRun ? 0.10f : 0.16f))
+					if (rng.NextFloat() < (isDeathRun ? 0.34f : 0.48f))
 					{
-						lastKind = -1;
 						continue;
 					}
 
 					float slotCenterX = leftStart + slotWidth * (s + 0.5f);
-					lastKind = SpawnSingleSlotObstacle(slotCenterX, platY, slotWidth, isDeathRun, isLowerRoute, dir, lastKind, ref rng);
+					SpawnSingleSlotObstacle(slotCenterX, platY, slotWidth, isDeathRun, isLowerRoute, dir, ref rng);
 				}
 			}
 
-			private int SpawnSingleSlotObstacle(
+			private void SpawnSingleSlotObstacle(
 				float slotX,
 				float platY,
 				float slotWidth,
 				bool isDeathRun,
 				bool isLowerRoute,
 				float dir,
-				int lastKind,
 				ref Xorshift64 rng)
 			{
 				float surfaceY = platY - PlatformThickness * 0.5f;
 
-				// 1) Ostacoli complessi da LevelHazards.cs (pendoli, magli, torrette, satelliti, mine, vortici, spazzatori)
 				if (TrySpawnExtraObstacle(slotX, platY, slotWidth, isDeathRun, isLowerRoute, dir, ref rng))
 				{
-					return 9;
+					return;
 				}
 
 				float roll = rng.NextFloat();
 
-				// 2) Portale scivolata
-				if (lastKind != 1 && slotWidth >= 145f && (roll < 0.28f || (isLowerRoute && roll < 0.38f)))
+				if (slotWidth >= 150f && (roll < 0.24f || (isLowerRoute && roll < 0.36f)))
 				{
 					SpawnCrouchGate(slotX, surfaceY);
-					SpawnOrb(new Vector2(slotX + dir * 38f, surfaceY - 18f));
-					return 1;
+					SpawnOrb(new Vector2(slotX + dir * 34f, surfaceY - 16f));
+					return;
 				}
 
-				// 3) Lama mobile su binario (ingrandita)
-				if (lastKind != 2 && slotWidth >= 170f && roll < (isDeathRun ? 0.54f : 0.46f))
+				if (slotWidth >= 175f && roll < (isDeathRun ? 0.42f : 0.30f))
 				{
-					SpawnTrackSaw(slotX, surfaceY - 18f, slotWidth * 0.34f, 17f, isDeathRun ? 3.0f : 2.3f, rng.Range(0f, Mathf.Tau));
-					return 2;
+					SpawnTrackSaw(slotX, surfaceY - 13f, slotWidth * 0.34f, 12f, isDeathRun ? 3.0f : 2.2f, rng.Range(0f, Mathf.Tau));
+					return;
 				}
 
-				// 4) Laser pulsante (ingrandito)
-				if (lastKind != 3 && roll < (isDeathRun ? 0.74f : 0.66f))
+				if (roll < (isDeathRun ? 0.56f : 0.44f))
 				{
-					SpawnPulseLaser(slotX, surfaceY, 108f, rng.Range(0f, 2f), isDeathRun ? 1.95f : 2.45f);
-					return 3;
+					SpawnPulseLaser(slotX, surfaceY, 84f, rng.Range(0f, 2f), isDeathRun ? 1.95f : 2.5f);
+					return;
 				}
 
-				// 5) Punte retrattili (ingrandite)
-				if (lastKind != 4 && slotWidth >= 140f && roll < 0.88f)
+				if (slotWidth >= 150f && roll < 0.62f)
 				{
-					SpawnRetractableSpikes(slotX, surfaceY, Mathf.Min(110f, slotWidth * 0.48f), rng.Range(0f, 2f));
-					return 4;
+					SpawnRetractableSpikes(slotX, surfaceY, Mathf.Min(92f, slotWidth * 0.44f), rng.Range(0f, 2f));
+					return;
 				}
 
-				if (EnemyScene is not null && slotWidth >= 170f && rng.NextFloat() < 0.45f)
+				if (EnemyScene is not null && slotWidth >= 175f && rng.NextFloat() < 0.38f)
 				{
 					SpawnEnemyOnPlatform(slotX, surfaceY, slotWidth);
-					return 5;
 				}
-
-				SpawnOrb(new Vector2(slotX, surfaceY - 22f));
-				return 0;
+				else if (rng.NextFloat() < 0.58f)
+				{
+					SpawnOrb(new Vector2(slotX, surfaceY - 18f));
+				}
 			}
 
-			private void SpawnCrouchGate(float x, float surfaceY)
+			private void SpawnCrouchGate(float x, float surfaceY, bool wideClearance = false)
 			{
 				if (_container is null)
 				{
 					return;
 				}
 
-				const float gateW = 32f;
-				const float gateH = 42f;
-				float centerY = surfaceY - CrouchGateClearance - gateH * 0.5f;
+				float clearance = wideClearance ? ContinuousCrouchGateClearance : CrouchGateClearance;
+				float gateW = wideClearance ? 32f : 22f;
+				float gateH = wideClearance ? 42f : 44f;
+				float centerY = surfaceY - clearance - gateH * 0.5f;
 
 				var body = new StaticBody2D
 				{
@@ -2120,14 +2435,14 @@ public partial class LevelGenerator : Node2D
 
 				var sensor = new Area2D
 				{
-					Position = new Vector2(0f, gateH * 0.5f + CrouchGateClearance * 0.5f),
+					Position = new Vector2(0f, gateH * 0.5f + clearance * 0.5f),
 					CollisionLayer = 0,
 					CollisionMask = PlayerSensorMask,
 					Monitorable = false
 				};
 				sensor.AddChild(new CollisionShape2D
 				{
-					Shape = new RectangleShape2D { Size = new Vector2(gateW - 2f, CrouchGateClearance - 4f) }
+					Shape = new RectangleShape2D { Size = new Vector2(gateW - 2f, clearance - 4f) }
 				});
 				body.AddChild(sensor);
 
@@ -2135,7 +2450,7 @@ public partial class LevelGenerator : Node2D
 				{
 					Body = body,
 					Sensor = sensor,
-					EffectLocalPos = new Vector2(x, surfaceY - CrouchGateClearance * 0.5f)
+					EffectLocalPos = new Vector2(x, surfaceY - clearance * 0.5f)
 				};
 
 				Color fill = _palette.PlatformFill;
@@ -2145,9 +2460,17 @@ public partial class LevelGenerator : Node2D
 					Color neon = gate.BonusClaimed ? CrouchNeonSpent : CrouchNeonActive;
 					body.DrawRect(new Rect2(-gateW * 0.5f, -gateH * 0.5f, gateW, gateH), fill);
 					body.DrawRect(new Rect2(-gateW * 0.5f, -gateH * 0.5f, gateW, gateH), border, false, 1f);
-					body.DrawRect(new Rect2(-gateW * 0.5f, gateH * 0.5f - 4.0f, gateW, 4.0f), neon);
-					body.DrawLine(new Vector2(-5f, -4f), new Vector2(0f, 2f), neon, 1.8f);
-					body.DrawLine(new Vector2(0f, 2f), new Vector2(5f, -4f), neon, 1.8f);
+					body.DrawRect(new Rect2(-gateW * 0.5f, gateH * 0.5f - (wideClearance ? 4.0f : 3.5f), gateW, wideClearance ? 4.0f : 3.5f), neon);
+					if (wideClearance)
+					{
+						body.DrawLine(new Vector2(-5f, -4f), new Vector2(0f, 2f), neon, 1.8f);
+						body.DrawLine(new Vector2(0f, 2f), new Vector2(5f, -4f), neon, 1.8f);
+					}
+					else
+					{
+						body.DrawLine(new Vector2(-4f, -4f), new Vector2(0f, 1f), neon, 1.5f);
+						body.DrawLine(new Vector2(0f, 1f), new Vector2(4f, -4f), neon, 1.5f);
+					}
 				};
 
 				_container.AddChild(body);
@@ -2238,6 +2561,7 @@ public partial class LevelGenerator : Node2D
 					return;
 				}
 
+				bool large = height > 95f;
 				var area = new Area2D
 				{
 					Position = new Vector2(x, surfaceY - height * 0.5f),
@@ -2247,7 +2571,7 @@ public partial class LevelGenerator : Node2D
 				};
 				area.AddChild(new CollisionShape2D
 				{
-					Shape = new RectangleShape2D { Size = new Vector2(10f, height) }
+					Shape = new RectangleShape2D { Size = new Vector2(large ? 10f : 7f, height) }
 				});
 
 				var laser = new LaserHazard
@@ -2264,26 +2588,30 @@ public partial class LevelGenerator : Node2D
 				{
 					float hh = laser.HalfHeight;
 					Color capColor = laser.State == 1 ? WarningAmber : (laser.State == 2 ? _palette.Hazard : _palette.PlatformBorder);
-					area.DrawRect(new Rect2(-8f, -hh, 16f, 5f), capColor);
-					area.DrawRect(new Rect2(-8f, hh - 5f, 16f, 5f), capColor);
+					float capW = large ? 16f : 10f;
+					float capH = large ? 5f : 3f;
+					area.DrawRect(new Rect2(-capW * 0.5f, -hh, capW, capH), capColor);
+					area.DrawRect(new Rect2(-capW * 0.5f, hh - capH, capW, capH), capColor);
 
 					if (laser.State == 0)
 					{
-						Color faintGuide = new(_palette.Hazard, 0.20f);
-						for (float y = -hh + 8f; y < hh - 8f; y += 11f)
+						Color faintGuide = new(_palette.Hazard, large ? 0.20f : 0.16f);
+						float step = large ? 11f : 10f;
+						for (float y = -hh + capH + 3f; y < hh - capH - 3f; y += step)
 						{
-							area.DrawLine(new Vector2(0f, y), new Vector2(0f, Mathf.Min(y + 5f, hh - 6f)), faintGuide, 1.5f);
+							area.DrawLine(new Vector2(0f, y), new Vector2(0f, Mathf.Min(y + 5f, hh - capH - 1f)), faintGuide, large ? 1.5f : 1f);
 						}
 					}
 					else if (laser.State == 1)
 					{
-						float a = 0.40f + 0.55f * Mathf.Abs(Mathf.Sin(laser.StateProgress * Mathf.Pi * 5f));
-						area.DrawLine(new Vector2(0f, -hh + 5f), new Vector2(0f, hh - 5f), new Color(WarningAmber, a), 3f);
+						float a = (large ? 0.40f : 0.35f) + 0.55f * Mathf.Abs(Mathf.Sin(laser.StateProgress * Mathf.Pi * 5f));
+						area.DrawLine(new Vector2(0f, -hh + capH), new Vector2(0f, hh - capH), new Color(WarningAmber, a), large ? 3f : 2f);
 					}
 					else
 					{
-						area.DrawRect(new Rect2(-6f, -hh + 5f, 12f, (hh - 5f) * 2f), new Color(_palette.Hazard, 0.36f));
-						area.DrawLine(new Vector2(0f, -hh + 5f), new Vector2(0f, hh - 5f), Colors.White, 4f);
+						float glowW = large ? 12f : 8f;
+						area.DrawRect(new Rect2(-glowW * 0.5f, -hh + capH, glowW, (hh - capH) * 2f), new Color(_palette.Hazard, large ? 0.36f : 0.32f));
+						area.DrawLine(new Vector2(0f, -hh + capH), new Vector2(0f, hh - capH), Colors.White, large ? 4f : 2.5f);
 					}
 				};
 
@@ -2291,8 +2619,8 @@ public partial class LevelGenerator : Node2D
 				_lasers.Add(laser);
 				BindSensor(
 					area,
-					bodyNode => { if (ReferenceEquals(bodyNode, Player)) laser.PlayerInside = true; },
-					bodyNode => { if (ReferenceEquals(bodyNode, Player)) laser.PlayerInside = false; });
+			   bodyNode => { if (ReferenceEquals(bodyNode, Player)) laser.PlayerInside = true; },
+						   bodyNode => { if (ReferenceEquals(bodyNode, Player)) laser.PlayerInside = false; });
 			}
 
 			private void SpawnTrackSaw(float x, float y, float halfSpanX, float radius, float omega, float phase)
@@ -2302,12 +2630,13 @@ public partial class LevelGenerator : Node2D
 					return;
 				}
 
+				bool large = radius > 14f;
 				_container.AddChild(new Line2D
 				{
 					Points = new[] { new Vector2(x - halfSpanX, y), new Vector2(x + halfSpanX, y) },
-					Width = 2f,
-					DefaultColor = new Color(1f, 1f, 1f, 0.22f),
-					ZIndex = -1
+									Width = large ? 2f : 1f,
+									DefaultColor = new Color(1f, 1f, 1f, large ? 0.22f : 0.16f),
+									ZIndex = -1
 				});
 
 				var area = new Area2D
@@ -2335,13 +2664,13 @@ public partial class LevelGenerator : Node2D
 				area.Draw += () =>
 				{
 					area.DrawCircle(Vector2.Zero, saw.Radius * 0.72f, _palette.PlatformFill);
-					area.DrawArc(Vector2.Zero, saw.Radius * 0.72f, 0f, Mathf.Tau, 20, _palette.Hazard, 2.5f);
+					area.DrawArc(Vector2.Zero, saw.Radius * 0.72f, 0f, Mathf.Tau, large ? 20 : 16, _palette.Hazard, large ? 2.5f : 2f);
 					for (int i = 0; i < 6; i++)
 					{
 						float a = saw.SpinAngle + i * (Mathf.Tau / 6f);
 						Vector2 p1 = Vector2.FromAngle(a) * (saw.Radius * 0.65f);
 						Vector2 p2 = Vector2.FromAngle(a) * saw.Radius;
-						area.DrawLine(p1, p2, _palette.Hazard, 2.2f);
+						area.DrawLine(p1, p2, _palette.Hazard, large ? 2.2f : 1.5f);
 					}
 				};
 
@@ -2349,27 +2678,28 @@ public partial class LevelGenerator : Node2D
 				_saws.Add(saw);
 				BindSensor(
 					area,
-					bodyNode => { if (ReferenceEquals(bodyNode, Player)) saw.PlayerInside = true; },
-					bodyNode => { if (ReferenceEquals(bodyNode, Player)) saw.PlayerInside = false; });
+			   bodyNode => { if (ReferenceEquals(bodyNode, Player)) saw.PlayerInside = true; },
+						   bodyNode => { if (ReferenceEquals(bodyNode, Player)) saw.PlayerInside = false; });
 			}
 
-			private void SpawnRetractableSpikes(float x, float surfaceY, float width, float phase)
+			private void SpawnRetractableSpikes(float x, float surfaceY, float width, float phase, bool largeSpikes = false)
 			{
 				if (_container is null)
 				{
 					return;
 				}
 
+				float offsetY = largeSpikes ? 8.5f : 6f;
 				var area = new Area2D
 				{
-					Position = new Vector2(x, surfaceY - 8.5f),
+					Position = new Vector2(x, surfaceY - offsetY),
 					CollisionLayer = 0,
 					CollisionMask = PlayerSensorMask,
 					Monitorable = false
 				};
 				area.AddChild(new CollisionShape2D
 				{
-					Shape = new RectangleShape2D { Size = new Vector2(width - 6f, 15f) }
+					Shape = new RectangleShape2D { Size = new Vector2(width - 6f, largeSpikes ? 15f : 10f) }
 				});
 
 				var spike = new SpikeHazard
@@ -2383,28 +2713,32 @@ public partial class LevelGenerator : Node2D
 				area.Draw += () =>
 				{
 					float hw = spike.Width * 0.5f;
-					area.DrawLine(new Vector2(-hw, 8.5f), new Vector2(hw, 8.5f), _palette.PlatformBorder, 2.5f);
+					area.DrawLine(new Vector2(-hw, offsetY), new Vector2(hw, offsetY), _palette.PlatformBorder, largeSpikes ? 2.5f : 2f);
 
 					if (spike.State == 1)
 					{
 						float pulse = 0.45f + 0.55f * Mathf.Abs(Mathf.Sin(spike.StateProgress * Mathf.Pi * 4f));
 						Color warn = new(WarningAmber, pulse);
-						area.DrawLine(new Vector2(-hw, 5.5f), new Vector2(hw, 5.5f), warn, 2.5f);
-						for (float sx = -hw + 7f; sx <= hw - 7f; sx += 14f)
+						area.DrawLine(new Vector2(-hw, offsetY - (largeSpikes ? 3f : 2f)), new Vector2(hw, offsetY - (largeSpikes ? 3f : 2f)), warn, largeSpikes ? 2.5f : 2f);
+						float step = largeSpikes ? 14f : 12f;
+						float margin = largeSpikes ? 7f : 6f;
+						for (float sx = -hw + margin; sx <= hw - margin; sx += step)
 						{
-							_spikeTriangleBuffer[0] = new Vector2(sx - 4f, 8.5f);
-							_spikeTriangleBuffer[1] = new Vector2(sx, 3f);
-							_spikeTriangleBuffer[2] = new Vector2(sx + 4f, 8.5f);
+							_spikeTriangleBuffer[0] = new Vector2(sx - (largeSpikes ? 4f : 3f), offsetY);
+							_spikeTriangleBuffer[1] = new Vector2(sx, largeSpikes ? 3f : 2f);
+							_spikeTriangleBuffer[2] = new Vector2(sx + (largeSpikes ? 4f : 3f), offsetY);
 							area.DrawColoredPolygon(_spikeTriangleBuffer, warn);
 						}
 					}
 					else if (spike.State == 2)
 					{
-						for (float sx = -hw + 7f; sx <= hw - 7f; sx += 14f)
+						float step = largeSpikes ? 14f : 12f;
+						float margin = largeSpikes ? 7f : 6f;
+						for (float sx = -hw + margin; sx <= hw - margin; sx += step)
 						{
-							_spikeTriangleBuffer[0] = new Vector2(sx - 7f, 8.5f);
-							_spikeTriangleBuffer[1] = new Vector2(sx, -10f);
-							_spikeTriangleBuffer[2] = new Vector2(sx + 7f, 8.5f);
+							_spikeTriangleBuffer[0] = new Vector2(sx - margin, offsetY);
+							_spikeTriangleBuffer[1] = new Vector2(sx, largeSpikes ? -10f : -6f);
+							_spikeTriangleBuffer[2] = new Vector2(sx + margin, offsetY);
 							area.DrawColoredPolygon(_spikeTriangleBuffer, _palette.Hazard);
 						}
 					}
@@ -2414,11 +2748,11 @@ public partial class LevelGenerator : Node2D
 				_spikes.Add(spike);
 				BindSensor(
 					area,
-					bodyNode => { if (ReferenceEquals(bodyNode, Player)) spike.PlayerInside = true; },
-					bodyNode => { if (ReferenceEquals(bodyNode, Player)) spike.PlayerInside = false; });
+			   bodyNode => { if (ReferenceEquals(bodyNode, Player)) spike.PlayerInside = true; },
+						   bodyNode => { if (ReferenceEquals(bodyNode, Player)) spike.PlayerInside = false; });
 			}
 
-			private void SpawnSpringPad(float x, float surfaceY, float bounceSpeed)
+			private void SpawnSpringPad(float x, float surfaceY, float bounceSpeed, bool wideAndBoosted = false)
 			{
 				if (_container is null)
 				{
@@ -2427,43 +2761,51 @@ public partial class LevelGenerator : Node2D
 
 				var area = new Area2D
 				{
-					Position = new Vector2(x, surfaceY - 5f),
+					Position = new Vector2(x, surfaceY - (wideAndBoosted ? 5f : 4f)),
 					CollisionLayer = 0,
 					CollisionMask = PlayerSensorMask,
 					Monitorable = false
 				};
 				area.AddChild(new CollisionShape2D
 				{
-					Shape = new RectangleShape2D { Size = new Vector2(46f, 12f) }
+					Shape = new RectangleShape2D { Size = new Vector2(wideAndBoosted ? 46f : 36f, wideAndBoosted ? 12f : 10f) }
 				});
 
 				var pad = new SpringPadData
 				{
 					Area = area,
-					BounceSpeed = bounceSpeed
+					BounceSpeed = bounceSpeed,
+					ApplyHorizontalBoost = wideAndBoosted
 				};
 
 				Color padCol = new("#4ef29b");
 				Color baseCol = _palette.PlatformBorder;
 				area.Draw += () =>
 				{
-					float h = 6f * (1f - pad.Compress * 0.55f);
-					area.DrawRect(new Rect2(-23f, 3f, 46f, 2f), baseCol);
-					area.DrawRect(new Rect2(-20f, 3f - h, 40f, h), padCol);
-					// Piccola freccia verso l'alto per renderlo ben visibile in corsa
-					area.DrawLine(new Vector2(-5f, -h - 2f), new Vector2(0f, -h - 7f), padCol, 1.8f);
-					area.DrawLine(new Vector2(0f, -h - 7f), new Vector2(5f, -h - 2f), padCol, 1.8f);
+					if (wideAndBoosted)
+					{
+						float h = 6f * (1f - pad.Compress * 0.55f);
+						area.DrawRect(new Rect2(-23f, 3f, 46f, 2f), baseCol);
+						area.DrawRect(new Rect2(-20f, 3f - h, 40f, h), padCol);
+						area.DrawLine(new Vector2(-5f, -h - 2f), new Vector2(0f, -h - 7f), padCol, 1.8f);
+						area.DrawLine(new Vector2(0f, -h - 7f), new Vector2(5f, -h - 2f), padCol, 1.8f);
+					}
+					else
+					{
+						float h = 5f * (1f - pad.Compress * 0.6f);
+						area.DrawRect(new Rect2(-18f, 4f - h, 36f, h), padCol);
+					}
 				};
 
 				_container.AddChild(area);
 				_springPads.Add(pad);
 				BindSensor(
 					area,
-					bodyNode => { if (ReferenceEquals(bodyNode, Player)) pad.PlayerInside = true; },
-					bodyNode => { if (ReferenceEquals(bodyNode, Player)) pad.PlayerInside = false; });
+			   bodyNode => { if (ReferenceEquals(bodyNode, Player)) pad.PlayerInside = true; },
+						   bodyNode => { if (ReferenceEquals(bodyNode, Player)) pad.PlayerInside = false; });
 			}
 
-			private void SpawnBoostRing(Vector2 localPos, Vector2 launchVelocity)
+			private void SpawnBoostRing(Vector2 localPos, Vector2 launchVelocity, bool preserveMomentum = false)
 			{
 				if (_container is null)
 				{
@@ -2485,7 +2827,8 @@ public partial class LevelGenerator : Node2D
 				var ring = new BoostRing
 				{
 					Area = area,
-					LaunchVelocity = launchVelocity
+					LaunchVelocity = launchVelocity,
+					PreserveMomentum = preserveMomentum
 				};
 
 				Vector2 dir = launchVelocity.Normalized();
@@ -2507,8 +2850,8 @@ public partial class LevelGenerator : Node2D
 				_boostRings.Add(ring);
 				BindSensor(
 					area,
-					bodyNode => { if (ReferenceEquals(bodyNode, Player)) ring.PlayerInside = true; },
-					bodyNode => { if (ReferenceEquals(bodyNode, Player)) ring.PlayerInside = false; });
+			   bodyNode => { if (ReferenceEquals(bodyNode, Player)) ring.PlayerInside = true; },
+						   bodyNode => { if (ReferenceEquals(bodyNode, Player)) ring.PlayerInside = false; });
 			}
 
 			private void SpawnOrb(Vector2 localPos)
@@ -2572,6 +2915,8 @@ public partial class LevelGenerator : Node2D
 					Respawn = ToGlobal(new Vector2(x, topY))
 				});
 			}
+
+			// ---- Aggiornamento Fisico Piattaforme e Trappole -------------------------------------------------------
 
 			private void UpdateMovingPlatforms(float dt)
 			{
@@ -2677,15 +3022,17 @@ public partial class LevelGenerator : Node2D
 						pad.Area.QueueRedraw();
 					}
 
-					if (pad.PlayerInside && pad.Cooldown <= 0f && Player.Velocity.Y >= -30f)
+					float minVelY = pad.ApplyHorizontalBoost ? -30f : -10f;
+					if (pad.PlayerInside && pad.Cooldown <= 0f && Player.Velocity.Y >= minVelY)
 					{
 						pad.Cooldown = 0.25f;
 						pad.Compress = 1f;
 						Player.Velocity = new Vector2(Player.Velocity.X, -pad.BounceSpeed);
-						if (Player is CharacterBody2d cb)
+						if (pad.ApplyHorizontalBoost && Player is CharacterBody2d cb)
 						{
 							cb.ApplySpeedBoost(1.15f, 0.75f);
 						}
+
 						pad.Area.QueueRedraw();
 					}
 				}
@@ -2824,8 +3171,16 @@ public partial class LevelGenerator : Node2D
 					else if (ring.PlayerInside && Player is not null)
 					{
 						ring.Cooldown = 1.2f;
-						float preserveX = Mathf.Max(Mathf.Abs(ring.LaunchVelocity.X), Mathf.Abs(Player.Velocity.X));
-						Player.Velocity = new Vector2(Mathf.Sign(ring.LaunchVelocity.X) * preserveX, ring.LaunchVelocity.Y);
+						if (ring.PreserveMomentum)
+						{
+							float preserveX = Mathf.Max(Mathf.Abs(ring.LaunchVelocity.X), Mathf.Abs(Player.Velocity.X));
+							Player.Velocity = new Vector2(Mathf.Sign(ring.LaunchVelocity.X) * preserveX, ring.LaunchVelocity.Y);
+						}
+						else
+						{
+							Player.Velocity = ring.LaunchVelocity;
+						}
+
 						Vitality?.ModifyVitality(2f);
 						ShowToast("ANELLO +2s", _palette.Accent);
 					}
@@ -2843,13 +3198,16 @@ public partial class LevelGenerator : Node2D
 
 				_hazardCooldown = 0.75f;
 				Vitality?.TakeDamage(HazardDamage, this);
-				if (Player is CharacterBody2d playerBody)
+				if (_currentMode == StageMode.ContinuousRun && Player is CharacterBody2d playerBody)
 				{
 					playerBody.OnObstacleHitSlowdown(0.25f);
 				}
+
 				ShowToast($"{label} -{HazardDamage:0}s", _palette.Hazard);
 				TriggerCameraShake(6f, 0.2f);
 			}
+
+			// ---- Sfondo Parallax, Skin e HUD -----------------------------------------------------------------------
 
 			private void CreateMinimalBackdropAndHud()
 			{
@@ -3117,6 +3475,8 @@ public partial class LevelGenerator : Node2D
 				}
 			}
 
+			// ---- Gestione Camera e Player --------------------------------------------------------------------------
+
 			private void EnsurePlayerCamera()
 			{
 				if (Player is null)
@@ -3275,10 +3635,12 @@ public partial class LevelGenerator : Node2D
 						if (shape.Shape is RectangleShape2D rect)
 						{
 							_halfHeight = rect.Size.Y * 0.5f;
+							_halfWidth = rect.Size.X * 0.5f;
 						}
 						else if (shape.Shape is CapsuleShape2D capsule)
 						{
 							_halfHeight = capsule.Height * 0.5f;
+							_halfWidth = capsule.Radius;
 						}
 
 						break;
@@ -3360,17 +3722,19 @@ public partial class LevelGenerator : Node2D
 				ShowToast($"+{amount:0}s ORB  |  +CARICA DASH", WarningAmber);
 			}
 
+			// ---- Pulizia, Banner e Game Over -----------------------------------------------------------------------
+
 			private void ClearLevel()
 			{
 				_inGoalSafeZone = false;
 				_inPortalRoom = false;
+				_hasCorruptedEndBoundary = false;
 				_corruptedBoundaryVisual = null;
 				_corruptedChaseWall = null;
 				_corruptedChaseVisual = null;
 				_portalRoomRoot = null;
 				_portalRoomPlatformVisual = null;
 
-				// 1. Scollega i portali PRIMA di liberare i nodi
 				for (int i = 0; i < _portalBindings.Count; i++)
 				{
 					(LevelGoal goal, Action handler) = _portalBindings[i];
@@ -3381,7 +3745,6 @@ public partial class LevelGenerator : Node2D
 				}
 				_portalBindings.Clear();
 
-				// 2. Scollega i pickup
 				for (int i = 0; i < _pickupBindings.Count; i++)
 				{
 					(TimePickup pickup, Action<float> handler) = _pickupBindings[i];
@@ -3392,7 +3755,6 @@ public partial class LevelGenerator : Node2D
 				}
 				_pickupBindings.Clear();
 
-				// 3. Scollega i sensori (IMPORTANTE: scollega prima di invalidare l'area!)
 				for (int i = 0; i < _sensorBindings.Count; i++)
 				{
 					(Area2D area, Area2D.BodyEnteredEventHandler enter, Area2D.BodyExitedEventHandler? exit) = _sensorBindings[i];
@@ -3407,7 +3769,6 @@ public partial class LevelGenerator : Node2D
 				}
 				_sensorBindings.Clear();
 
-				// 4. Svuota tutte le collezioni interne
 				_movingPlatforms.Clear();
 				_blinkPlatforms.Clear();
 				_crumblePlatforms.Clear();
@@ -3421,7 +3782,6 @@ public partial class LevelGenerator : Node2D
 				_towerAbyssLine = null;
 				ClearExtraHazards();
 
-				// 5. Rimuovi e distruggi il container in modo sicuro
 				if (_container is not null && IsInstanceValid(_container))
 				{
 					if (_container.GetParent() == this)
@@ -3462,6 +3822,7 @@ public partial class LevelGenerator : Node2D
 					StageMode.DeathRun => ($"LV.{_levelNumber:00}  •  DEATH RUN", "TEMPO VELOCE • NESSUN CHECKPOINT (+12s ALLA FINE)"),
 					StageMode.LaserChase => ($"LV.{_levelNumber:00}  •  VOID CHASE", "NON FERMARTI! LA CORRUZIONE TI INSEGUE (+14s ALLA FINE)"),
 					StageMode.VerticalTower => ($"LV.{_levelNumber:00}  •  TORRE VERTICALE", "SALI IN CIMA • BORDI LATERALI COLLEGATI"),
+					StageMode.ContinuousRun => ($"LV.{_levelNumber:00}  •  CORSA CONTINUA", "TRATTI LUNGHI • SALTI AMPI E RAMPE DI LANCIO"),
 					_ => ($"LV.{_levelNumber:00}  •  {_palette.Name}", GetBiomeTwistLabel())
 				};
 
@@ -3487,6 +3848,7 @@ public partial class LevelGenerator : Node2D
 						StageMode.DeathRun => "DEATH RUN",
 						StageMode.LaserChase => "VOID CHASE",
 						StageMode.VerticalTower => "TORRE VERTICALE",
+						StageMode.ContinuousRun => "CORSA CONTINUA (SX -> DX)",
 						_ => "PERCORSO DOPPIO (SX -> DX)"
 					};
 					_hudModeLabel.Text = $"LV.{_levelNumber:00}  •  {modeName}";
