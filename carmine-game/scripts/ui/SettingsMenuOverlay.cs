@@ -22,6 +22,7 @@ public partial class SettingsMenuOverlay : CanvasLayer
 	private Button? _fullscreenButton;
 	private Button? _resDownButton;
 	private Button? _resUpButton;
+	private Button? _soundButton;
 	private Button? _resumeButton;
 	private HSlider? _fovSlider;
 	private Label? _fovValueLabel;
@@ -70,6 +71,11 @@ public partial class SettingsMenuOverlay : CanvasLayer
 		if (_resumeButton is not null && IsInstanceValid(_resumeButton))
 		{
 			_resumeButton.Pressed -= OnResumePressed;
+		}
+
+		if (_soundButton is not null && IsInstanceValid(_soundButton))
+		{
+			_soundButton.Pressed -= OnSoundPressed;
 		}
 
 		if (_fovSlider is not null && IsInstanceValid(_fovSlider))
@@ -268,6 +274,25 @@ public partial class SettingsMenuOverlay : CanvasLayer
 		_fovValueLabel.AddThemeColorOverride("font_color", AccentColor);
 		fovRow.AddChild(_fovValueLabel);
 
+		// Row 4: Audio toggle
+		var soundRow = new HBoxContainer();
+		soundRow.AddThemeConstantOverride("separation", 12);
+		vbox.AddChild(soundRow);
+
+		var soundTitle = new Label
+		{
+			Text = "Effetti Audio",
+			SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+			VerticalAlignment = VerticalAlignment.Center
+		};
+		soundTitle.AddThemeFontSizeOverride("font_size", 14);
+		soundTitle.AddThemeColorOverride("font_color", TextColor);
+		soundRow.AddChild(soundTitle);
+
+		_soundButton = CreateStyledButton(string.Empty, new Vector2(180f, 36f));
+		_soundButton.Pressed += OnSoundPressed;
+		soundRow.AddChild(_soundButton);
+
 		_resumeButton = CreateStyledButton("Riprendi (ESC)", new Vector2(190f, 38f));
 		_resumeButton.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
 		_resumeButton.Pressed += OnResumePressed;
@@ -319,12 +344,18 @@ public partial class SettingsMenuOverlay : CanvasLayer
 		{
 			_fovValueLabel.Text = $"{mgr.CameraZoom:0.00}x";
 		}
+
+		if (_soundButton is not null)
+		{
+			_soundButton.Text = mgr.SoundEnabled ? "AUDIO: ATTIVO" : "AUDIO: MUTO";
+		}
 	}
 
 	private void OnFullscreenPressed() => SettingsManager.Instance?.ToggleFullscreen();
 	private void OnResolutionDownPressed() => SettingsManager.Instance?.DecreaseResolution();
 	private void OnResolutionUpPressed() => SettingsManager.Instance?.IncreaseResolution();
 	private void OnFovSliderChanged(double value) => SettingsManager.Instance?.SetCameraZoom((float)value);
+	private void OnSoundPressed() => SettingsManager.Instance?.ToggleSound();
 	private void OnResumePressed() => CloseMenu();
 
 	private static StyleBoxFlat CreatePanelStyle()

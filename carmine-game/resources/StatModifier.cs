@@ -16,7 +16,16 @@ public enum StatType
 	DashCooldown,
 	FireRate,
 	BulletDamage,
-	BulletSpeed
+	BulletSpeed,
+	CritChance,
+	CritDamage,
+	ProjectileCount,
+	ProjectilePierce,
+	ProjectileBounce,
+	ExtraJumps,
+	ExtraDashCharges,
+	ExplosionRadius,
+	ChainLightningCount
 }
 
 /// <summary>

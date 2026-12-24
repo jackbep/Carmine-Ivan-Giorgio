@@ -18,8 +18,10 @@ config/icon="uid://b2i33qqvajaho"
 [autoload]
 
 EventBus="*res://autoload/EventBus.cs"
+MetaProgression="*res://autoload/MetaProgression.cs"
 RunManager="*res://autoload/RunManager.cs"
 SettingsManager="*res://autoload/SettingsManager.cs"
+SoundManager="*res://autoload/SoundManager.cs"
 
 [display]
 

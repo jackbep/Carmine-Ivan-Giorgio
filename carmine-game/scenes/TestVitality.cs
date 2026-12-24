@@ -85,23 +85,18 @@ public partial class TestVitality : Node2D
 			return;
 		}
 
-		// Ceiling with a tiny epsilon keeps 100% until 99.00s (1.00s elapsed at 1%/s decay),
-		// switching cleanly at every integer second boundary without floating-point jitter.
-		int displayPercent;
-		if (current <= 0.0f || maximum <= 0.0f)
-		{
-			displayPercent = 0;
-		}
-		else
-		{
-			float pct = (current / maximum) * 100.0f;
-			displayPercent = Mathf.Clamp(Mathf.CeilToInt(pct - 0.001f), 1, 100);
-		}
+		// Ceiling with a tiny epsilon keeps integer seconds crisp without floating-point jitter.
+		int displayValue = current <= 0.0f ? 0 : Mathf.CeilToInt(current - 0.001f);
+		int maxDisplay = Mathf.RoundToInt(maximum);
 
-		if (displayPercent != _lastDisplayedPercent)
+		if (displayValue != _lastDisplayedPercent)
 		{
-			_lastDisplayedPercent = displayPercent;
-			_percentLabel.Text = $"{displayPercent}%";
+			_lastDisplayedPercent = displayValue;
+			_percentLabel.Text = $"{displayValue}s / {maxDisplay}s";
+			Color textCol = current <= 20f
+				? new Color("#ff5c7c")
+				: (current >= maximum * 0.85f ? new Color("#4ef29b") : Colors.White);
+			_percentLabel.AddThemeColorOverride("font_color", textCol);
 		}
 	}
 }

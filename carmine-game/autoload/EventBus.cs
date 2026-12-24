@@ -28,6 +28,12 @@ public partial class EventBus : Node
 	public event Action<PerspectiveMode>? OnPerspectiveChanged;
 	public event Action<Resource>? OnItemAcquired;
 
+	// Roguelike combat & economy C# events
+	public event Action<int>? OnShardsChanged;
+	public event Action<int, float>? OnComboChanged;
+	public event Action<Vector2, float, bool>? OnDamageDealt;
+	public event Action<Vector2, string, Color>? OnWorldPopupRequested;
+
 	// Godot Inspector signals for editor-driven UI / scene hookups
 	[Signal]
 	public delegate void VitalityDepletedEventHandler();
@@ -66,6 +72,10 @@ public partial class EventBus : Node
 			OnRoomCleared = null;
 			OnPerspectiveChanged = null;
 			OnItemAcquired = null;
+			OnShardsChanged = null;
+			OnComboChanged = null;
+			OnDamageDealt = null;
+			OnWorldPopupRequested = null;
 			Instance = null!;
 		}
 	}
@@ -120,5 +130,25 @@ public partial class EventBus : Node
 	{
 		OnItemAcquired?.Invoke(itemResource);
 		EmitSignal(SignalName.ItemAcquired, itemResource);
+	}
+
+	public void EmitShardsChanged(int totalShards)
+	{
+		OnShardsChanged?.Invoke(totalShards);
+	}
+
+	public void EmitComboChanged(int comboCount, float normalizedRemaining)
+	{
+		OnComboChanged?.Invoke(comboCount, normalizedRemaining);
+	}
+
+	public void EmitDamageDealt(Vector2 worldPos, float amount, bool isCrit)
+	{
+		OnDamageDealt?.Invoke(worldPos, amount, isCrit);
+	}
+
+	public void EmitWorldPopup(Vector2 worldPos, string text, Color color)
+	{
+		OnWorldPopupRequested?.Invoke(worldPos, text, color);
 	}
 }

@@ -20,11 +20,14 @@ public partial class RunManager : Node
 {
 	private const float DefaultMaxVitality = 100.0f;
 	private const ulong LootSeedOffset = 1337UL;
+	private const float ComboDuration = 5.0f;
 
 	/// <summary>Singleton instance registered by the Godot Autoload system.</summary>
 	public static RunManager Instance { get; private set; } = null!;
 
 	private readonly List<Resource> _acquiredItems = new();
+	private readonly Dictionary<string, int> _relicStacks = new(StringComparer.Ordinal);
+	private float _comboTimer;
 
 	public PerspectiveMode CurrentPerspective { get; private set; } = PerspectiveMode.SideScroller;
 	public ulong MasterSeed { get; private set; }
@@ -35,8 +38,19 @@ public partial class RunManager : Node
 	public float CurrentVitality { get; set; } = DefaultMaxVitality;
 	public float MaxVitality { get; set; } = DefaultMaxVitality;
 	public IReadOnlyList<Resource> AcquiredItems => _acquiredItems;
+	public IReadOnlyDictionary<string, int> RelicStacks => _relicStacks;
 	public int EnemiesKilledCount { get; private set; }
 	public int RoomsClearedCount { get; private set; }
+	public int ChronoShards { get; private set; }
+	public int TotalShardsEarned { get; private set; }
+	public int ComboCount { get; private set; }
+	public int HighestCombo { get; private set; }
+	public int BossesDefeatedCount { get; private set; }
+	public int PerfectDodgesCount { get; private set; }
+	public bool StarterDraftClaimed { get; set; }
+	public float ComboTimerRemaining => _comboTimer;
+	public float ComboNormalized => ComboCount > 0 ? Mathf.Clamp(_comboTimer / ComboDuration, 0f, 1f) : 0f;
+	public float ComboDamageMultiplier => 1.0f + Mathf.Min(0.60f, ComboCount * 0.04f);
 
 	public override void _EnterTree()
 	{
@@ -61,6 +75,7 @@ public partial class RunManager : Node
 		{
 			EventBus.Instance.OnEnemyKilled += HandleEnemyKilled;
 			EventBus.Instance.OnRoomCleared += HandleRoomCleared;
+			EventBus.Instance.OnPerfectDodgePerformed += HandlePerfectDodge;
 		}
 	}
 
@@ -70,11 +85,32 @@ public partial class RunManager : Node
 		{
 			EventBus.Instance.OnEnemyKilled -= HandleEnemyKilled;
 			EventBus.Instance.OnRoomCleared -= HandleRoomCleared;
+			EventBus.Instance.OnPerfectDodgePerformed -= HandlePerfectDodge;
 		}
 
 		if (Instance == this)
 		{
 			Instance = null!;
+		}
+	}
+
+	public override void _Process(double delta)
+	{
+		if (ComboCount <= 0)
+		{
+			return;
+		}
+
+		_comboTimer -= (float)delta;
+		if (_comboTimer <= 0f)
+		{
+			_comboTimer = 0f;
+			ComboCount = 0;
+			EventBus.Instance?.EmitComboChanged(0, 0f);
+		}
+		else
+		{
+			EventBus.Instance?.EmitComboChanged(ComboCount, ComboNormalized);
 		}
 	}
 
@@ -88,11 +124,26 @@ public partial class RunManager : Node
 		LootRng.Seed = unchecked(MasterSeed + LootSeedOffset);
 
 		CurrentPerspective = PerspectiveMode.SideScroller;
-		MaxVitality = DefaultMaxVitality;
+		float bonusVitality = MetaProgression.Instance?.GetBonusMaxVitality() ?? 0f;
+		MaxVitality = DefaultMaxVitality + bonusVitality;
 		CurrentVitality = MaxVitality;
 		_acquiredItems.Clear();
+		_relicStacks.Clear();
 		EnemiesKilledCount = 0;
 		RoomsClearedCount = 0;
+		BossesDefeatedCount = 0;
+		PerfectDodgesCount = 0;
+		ComboCount = 0;
+		HighestCombo = 0;
+		_comboTimer = 0f;
+		StarterDraftClaimed = false;
+
+		int startShards = MetaProgression.Instance?.GetStartingShards() ?? 0;
+		ChronoShards = startShards;
+		TotalShardsEarned = startShards;
+
+		EventBus.Instance?.EmitShardsChanged(ChronoShards);
+		EventBus.Instance?.EmitComboChanged(0, 0f);
 	}
 
 	/// <summary>
@@ -130,9 +181,75 @@ public partial class RunManager : Node
 		EventBus.Instance?.EmitItemAcquired(item);
 	}
 
+	public void RegisterRelicStack(string relicId)
+	{
+		if (string.IsNullOrEmpty(relicId))
+		{
+			return;
+		}
+
+		_relicStacks[relicId] = _relicStacks.GetValueOrDefault(relicId, 0) + 1;
+	}
+
+	public int GetRelicStacks(string relicId) => _relicStacks.GetValueOrDefault(relicId, 0);
+	public bool HasRelic(string relicId) => GetRelicStacks(relicId) > 0;
+
+	public void AddShards(int amount)
+	{
+		if (amount <= 0)
+		{
+			return;
+		}
+
+		ChronoShards += amount;
+		TotalShardsEarned += amount;
+		EventBus.Instance?.EmitShardsChanged(ChronoShards);
+	}
+
+	public bool SpendShards(int amount)
+	{
+		if (amount <= 0)
+		{
+			return true;
+		}
+
+		if (ChronoShards < amount)
+		{
+			return false;
+		}
+
+		ChronoShards -= amount;
+		EventBus.Instance?.EmitShardsChanged(ChronoShards);
+		return true;
+	}
+
+	public void IncrementCombo(int amount = 1)
+	{
+		ComboCount += amount;
+		_comboTimer = ComboDuration;
+		if (ComboCount > HighestCombo)
+		{
+			HighestCombo = ComboCount;
+		}
+
+		EventBus.Instance?.EmitComboChanged(ComboCount, 1.0f);
+	}
+
+	public void RegisterBossDefeated()
+	{
+		BossesDefeatedCount++;
+	}
+
 	private void HandleEnemyKilled(Node2D _enemy, Vector2 _globalPos, float _overkillDamage)
 	{
 		EnemiesKilledCount++;
+		IncrementCombo();
+	}
+
+	private void HandlePerfectDodge(Vector2 _globalPos)
+	{
+		PerfectDodgesCount++;
+		IncrementCombo();
 	}
 
 	private void HandleRoomCleared()

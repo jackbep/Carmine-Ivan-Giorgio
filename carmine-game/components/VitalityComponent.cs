@@ -23,7 +23,7 @@ public partial class VitalityComponent : Node
 	public float NoHitThreshold { get; set; } = 6.0f;
 
 	[Export(PropertyHint.Range, "0.0,1.0,0.05")]
-	public float NoHitDecayMultiplier { get; set; } = 1.0f;
+	public float NoHitDecayMultiplier { get; set; } = 0.75f;
 
 	[Export]
 	public float RoomClearBonus { get; set; } = 15.0f;

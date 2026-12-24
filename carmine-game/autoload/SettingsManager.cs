@@ -17,6 +17,7 @@ public partial class SettingsManager : Node
 	private const string KeyResolutionWidth = "resolution_width";
 	private const string KeyResolutionHeight = "resolution_height";
 	private const string KeyCameraZoom = "camera_zoom";
+	private const string KeySoundEnabled = "sound_enabled";
 	private const int DefaultResolutionIndex = 3; // 1920x1080
 	public const float DefaultCameraZoom = 1.0f;
 	public const float MinCameraZoom = 0.5f;
@@ -39,6 +40,7 @@ public partial class SettingsManager : Node
 	public bool IsFullscreen { get; private set; }
 	public int ResolutionIndex { get; private set; } = DefaultResolutionIndex;
 	public float CameraZoom { get; private set; } = DefaultCameraZoom;
+	public bool SoundEnabled { get; private set; } = true;
 	public Vector2I CurrentResolution => ResolutionPresets[ResolutionIndex];
 	public int PresetCount => ResolutionPresets.Length;
 	public bool CanDecreaseResolution => ResolutionIndex > 0;
@@ -138,6 +140,18 @@ public partial class SettingsManager : Node
 		OnSettingsChanged?.Invoke();
 	}
 
+	public void ToggleSound()
+	{
+		SoundEnabled = !SoundEnabled;
+		if (SoundManager.Instance is not null)
+		{
+			SoundManager.Instance.SoundEnabled = SoundEnabled;
+		}
+
+		SaveSettings();
+		OnSettingsChanged?.Invoke();
+	}
+
 	public void ApplyCameraZoom()
 	{
 		if (!IsInsideTree())
@@ -171,12 +185,19 @@ public partial class SettingsManager : Node
 
 			float savedZoom = (float)config.GetValue(VideoSection, KeyCameraZoom, DefaultCameraZoom);
 			CameraZoom = MathF.Round(Mathf.Clamp(savedZoom, MinCameraZoom, MaxCameraZoom), 2);
+			SoundEnabled = (bool)config.GetValue(VideoSection, KeySoundEnabled, true);
 		}
 		else
 		{
 			IsFullscreen = false;
 			ResolutionIndex = DefaultResolutionIndex;
 			CameraZoom = DefaultCameraZoom;
+			SoundEnabled = true;
+		}
+
+		if (SoundManager.Instance is not null)
+		{
+			SoundManager.Instance.SoundEnabled = SoundEnabled;
 		}
 
 		ApplyVideoSettings();
@@ -192,6 +213,7 @@ public partial class SettingsManager : Node
 		config.SetValue(VideoSection, KeyResolutionWidth, CurrentResolution.X);
 		config.SetValue(VideoSection, KeyResolutionHeight, CurrentResolution.Y);
 		config.SetValue(VideoSection, KeyCameraZoom, CameraZoom);
+		config.SetValue(VideoSection, KeySoundEnabled, SoundEnabled);
 
 		Error err = config.Save(SettingsPath);
 		if (err != Error.Ok)

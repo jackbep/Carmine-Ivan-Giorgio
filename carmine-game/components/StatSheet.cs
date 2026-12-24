@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CarmineGame.Autoload;
 using CarmineGame.Resources;
 using Godot;
 
@@ -98,6 +99,69 @@ public partial class StatSheet : Node
 	}
 
 	[Export]
+	public float BaseCritChance
+	{
+		get => _baseStats[(int)StatType.CritChance];
+		set => SetBaseStat(StatType.CritChance, value);
+	}
+
+	[Export]
+	public float BaseCritDamage
+	{
+		get => _baseStats[(int)StatType.CritDamage];
+		set => SetBaseStat(StatType.CritDamage, value);
+	}
+
+	[Export]
+	public float BaseProjectileCount
+	{
+		get => _baseStats[(int)StatType.ProjectileCount];
+		set => SetBaseStat(StatType.ProjectileCount, value);
+	}
+
+	[Export]
+	public float BaseProjectilePierce
+	{
+		get => _baseStats[(int)StatType.ProjectilePierce];
+		set => SetBaseStat(StatType.ProjectilePierce, value);
+	}
+
+	[Export]
+	public float BaseProjectileBounce
+	{
+		get => _baseStats[(int)StatType.ProjectileBounce];
+		set => SetBaseStat(StatType.ProjectileBounce, value);
+	}
+
+	[Export]
+	public float BaseExtraJumps
+	{
+		get => _baseStats[(int)StatType.ExtraJumps];
+		set => SetBaseStat(StatType.ExtraJumps, value);
+	}
+
+	[Export]
+	public float BaseExtraDashCharges
+	{
+		get => _baseStats[(int)StatType.ExtraDashCharges];
+		set => SetBaseStat(StatType.ExtraDashCharges, value);
+	}
+
+	[Export]
+	public float BaseExplosionRadius
+	{
+		get => _baseStats[(int)StatType.ExplosionRadius];
+		set => SetBaseStat(StatType.ExplosionRadius, value);
+	}
+
+	[Export]
+	public float BaseChainLightningCount
+	{
+		get => _baseStats[(int)StatType.ChainLightningCount];
+		set => SetBaseStat(StatType.ChainLightningCount, value);
+	}
+
+	[Export]
 	public Godot.Collections.Array<StatModifier> InitialModifiers { get; set; } = new();
 
 	public override void _Ready()
@@ -112,6 +176,11 @@ public partial class StatSheet : Node
 					_modifiers.Add(mod);
 				}
 			}
+		}
+
+		if (GetParent() is CharacterBody2d && MetaProgression.Instance is not null)
+		{
+			MetaProgression.Instance.PopulateStartingModifiers(_modifiers);
 		}
 
 		_isReady = true;
@@ -297,9 +366,18 @@ public partial class StatSheet : Node
 		stats[(int)StatType.MoveSpeed] = 200.0f;
 		stats[(int)StatType.SprintMultiplier] = 1.4f;
 		stats[(int)StatType.DashCooldown] = 0.65f;
-		stats[(int)StatType.FireRate] = 4.0f;
-		stats[(int)StatType.BulletDamage] = 10.0f;
-		stats[(int)StatType.BulletSpeed] = 450.0f;
+		stats[(int)StatType.FireRate] = 4.5f;
+		stats[(int)StatType.BulletDamage] = 14.0f;
+		stats[(int)StatType.BulletSpeed] = 760.0f;
+		stats[(int)StatType.CritChance] = 0.06f;
+		stats[(int)StatType.CritDamage] = 1.8f;
+		stats[(int)StatType.ProjectileCount] = 1.0f;
+		stats[(int)StatType.ProjectilePierce] = 0.0f;
+		stats[(int)StatType.ProjectileBounce] = 0.0f;
+		stats[(int)StatType.ExtraJumps] = 0.0f;
+		stats[(int)StatType.ExtraDashCharges] = 0.0f;
+		stats[(int)StatType.ExplosionRadius] = 0.0f;
+		stats[(int)StatType.ChainLightningCount] = 0.0f;
 		return stats;
 	}
 }

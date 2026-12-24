@@ -597,17 +597,9 @@ public partial class LevelGenerator
             return;
         }
 
-        // In modalita' LaserChase attiva il muro laser inseguitore invece delle meteore
-        if (_currentMode == StageMode.LaserChase)
+        // In modalita' LaserChase e BossArena non attiva la pioggia di meteore (CorruptedChaseWall gestisce l'inseguimento)
+        if (_currentMode is StageMode.LaserChase or StageMode.BossArena)
         {
-            _chaseActive = true;
-            _chaseX = -240f;
-            _chaseSpeed = Mathf.Min(375f, 255f + _levelNumber * 10f);
-            _chasePulse = 0f;
-
-            _chaseWallNode = new Node2D { ZIndex = 9 };
-            _chaseWallNode.Draw += DrawChaseWall;
-            _container.AddChild(_chaseWallNode);
             return;
         }
 
@@ -682,7 +674,6 @@ public partial class LevelGenerator
         UpdateGravityWells(dt);
         UpdateSweepers(dt);
         UpdateMeteors(dt);
-        UpdateChaseWall(dt);
     }
 
     private void UpdateChaseWall(float dt)

@@ -24,7 +24,8 @@ public partial class LevelGenerator : Node2D
 		DeathRun,
 		VerticalTower,
 		LaserChase,
-		ContinuousRun
+		ContinuousRun,
+		BossArena
 	}
 
 	private readonly record struct MinimalPalette(
@@ -401,6 +402,7 @@ public partial class LevelGenerator : Node2D
 				ResolveSiblings();
 				ResolvePlayerShape();
 				CreateMinimalBackdropAndHud();
+				InitializeRoguelikeSystems();
 				CreateGameOverOverlay();
 
 				if (EventBus.Instance is not null)
@@ -418,6 +420,7 @@ public partial class LevelGenerator : Node2D
 					try { EventBus.Instance.OnVitalityDepleted -= HandleTimeUp; } catch { /* ignore */ }
 				}
 
+				CleanupRoguelikeSystems();
 				ClearLevel();
 
 				if (_backdropCanvas is not null && IsInstanceValid(_backdropCanvas))
@@ -616,15 +619,24 @@ public partial class LevelGenerator : Node2D
 			{
 				_transitioningLevel = false;
 				_inPortalRoom = false;
+				_bossActive = false;
+				_chestsSpawnedThisLevel = 0;
+				if (_bossHudRoot is not null)
+				{
+					_bossHudRoot.Visible = false;
+				}
+
 				_levelNumber++;
-				_currentMode = _nextRequestedMode;
+				_currentMode = (_levelNumber > 1 && _levelNumber % 4 == 0)
+					? StageMode.BossArena
+					: _nextRequestedMode;
 				_currentSeed = NextSeed();
 
 				var rng = new Xorshift64(_currentSeed ^ 0xD1B54A32D192ED03UL);
 				_palette = _currentMode switch
 				{
-					StageMode.DeathRun or StageMode.LaserChase => new MinimalPalette(
-						"CRIMSON // DEATH RUN",
+					StageMode.DeathRun or StageMode.LaserChase or StageMode.BossArena => new MinimalPalette(
+						_currentMode == StageMode.BossArena ? "VOID // ARCONTE" : "CRIMSON // DEATH RUN",
 						new Color("#0f080a"),
 																					 new Color(1f, 0.25f, 0.35f, 0.04f),
 																					 new Color("#1c0f13"),
@@ -653,13 +665,17 @@ public partial class LevelGenerator : Node2D
 																																							   _ => Palettes[rng.RangeInt(0, Palettes.Length)]
 				};
 
-				_activeTwist = ResolveBiomeTwist();
+				_activeTwist = _currentMode == StageMode.BossArena ? BiomeTwist.None : ResolveBiomeTwist();
 				LoadBackdropTextures();
 				LoadPlatformSkin();
 				ClearLevel();
 
 				_container = new Node2D { Name = "StageRoot" };
 				AddChild(_container);
+				if (Player is CharacterBody2d pb)
+				{
+					pb.SetProjectileContainer(_container);
+				}
 
 				_levelElapsed = 0f;
 				_lastDisplayedTenths = -1;
@@ -672,6 +688,9 @@ public partial class LevelGenerator : Node2D
 
 				switch (_currentMode)
 				{
+					case StageMode.BossArena:
+						BuildBossArenaStage(ref rng);
+						break;
 					case StageMode.VerticalTower:
 						BuildVerticalTowerStage(ref rng);
 						break;
@@ -697,6 +716,7 @@ public partial class LevelGenerator : Node2D
 				UpdateStaticHudLabels();
 				UpdateTimerHudIfChanged();
 				_backdropCanvas?.QueueRedraw();
+				OpenStarterDraftIfNeeded();
 			}
 
 			private void StartLevelWithMode(StageMode mode)
@@ -706,6 +726,7 @@ public partial class LevelGenerator : Node2D
 					return;
 				}
 
+				SoundManager.Instance?.PlayPortal();
 				AdjustModeWeightsOnSelection(mode, 0.65f, 0.18f);
 
 				_transitioningLevel = true;
@@ -1004,7 +1025,7 @@ public partial class LevelGenerator : Node2D
 					return 4;
 				}
 
-				if (EnemyScene is not null && slotWidth >= 175)
+				if (slotWidth >= 175f)
 				{
 					SpawnEnemyOnPlatform(slotX, surfaceY, slotWidth);
 					return 5;
@@ -1095,6 +1116,14 @@ public partial class LevelGenerator : Node2D
 
 							CreateStaticPlatform(platX, lowerY, width, topCol, false, specialSurface);
 							PopulatePlatformObstacles(platX, lowerY, width, isDeathRun, true, dir, ref rng);
+							if (s == 0 && rng.NextFloat() < 0.65f)
+							{
+								SpawnShardCluster(new Vector2(platX, lowerY - PlatformThickness * 0.5f - 18f), 3);
+							}
+							else if (s == branchSteps - 1)
+							{
+								TrySpawnRelicChest(platX, lowerY - PlatformThickness * 0.5f, ref rng);
+							}
 
 							lowerX = platX + dir * (width * 0.5f);
 						}
@@ -1106,6 +1135,7 @@ public partial class LevelGenerator : Node2D
 						float hubX = cursorX + dir * (hubWidth * 0.5f);
 						CreateStaticPlatform(hubX, mainY, hubWidth, _palette.Accent, false);
 						AddCheckpointFromPlatform(checkpoints, hubX, mainY, hubWidth);
+						TrySpawnRelicChest(hubX + dir * 70f, mainY - PlatformThickness * 0.5f, ref rng);
 						cursorX = hubX + dir * (hubWidth * 0.5f);
 					}
 					else
@@ -1790,17 +1820,28 @@ public partial class LevelGenerator : Node2D
 				_portalRoomRoot.AddChild(floorParticles);
 
 				var rng = new Xorshift64(_currentSeed ^ 0xA5A5F0F012345678UL);
-				ReadOnlySpan<StageMode> pool = _currentMode == StageMode.VerticalTower ? TowerExitModes : HubExitModes;
-				Span<StageMode> pickedModes = stackalloc StageMode[PortalChoiceCount];
-				PickWeightedPortalModes(pool, pickedModes, ref rng);
-
-				float[] pedestalCentersX = { 240f, 560f };
-				for (int i = 0; i < pickedModes.Length; i++)
+				if ((_levelNumber + 1) % 4 == 0)
 				{
-					Vector2 pedestalTopSurface = BuildPortalPedestal(_portalRoomRoot, pedestalCentersX[i], upperTerraceY);
-					PortalSpec spec = BuildPortalSpec(pickedModes[i], pedestalTopSurface);
-					SpawnPortalInRoom(_portalRoomRoot, spec);
+					Vector2 bossPedestalTop = BuildPortalPedestal(_portalRoomRoot, 400f, upperTerraceY);
+					PortalSpec bossSpec = BuildPortalSpec(StageMode.BossArena, bossPedestalTop);
+					SpawnPortalInRoom(_portalRoomRoot, bossSpec);
 				}
+				else
+				{
+					ReadOnlySpan<StageMode> pool = _currentMode == StageMode.VerticalTower ? TowerExitModes : HubExitModes;
+					Span<StageMode> pickedModes = stackalloc StageMode[PortalChoiceCount];
+					PickWeightedPortalModes(pool, pickedModes, ref rng);
+
+					float[] pedestalCentersX = { 240f, 560f };
+					for (int i = 0; i < pickedModes.Length; i++)
+					{
+						Vector2 pedestalTopSurface = BuildPortalPedestal(_portalRoomRoot, pedestalCentersX[i], upperTerraceY);
+						PortalSpec spec = BuildPortalSpec(pickedModes[i], pedestalTopSurface);
+						SpawnPortalInRoom(_portalRoomRoot, spec);
+					}
+				}
+
+				SpawnPortalRoomMerchant(_portalRoomRoot, new Vector2(-55f, upperTerraceY - 12f));
 
 				_portalRoomSafeSpawnLocal = new Vector2(roomLeftX + 130f, lowerFloorY);
 				Vector2 entrySurfacePoint = _portalRoomRoot.GlobalPosition + _portalRoomSafeSpawnLocal;
@@ -2083,6 +2124,12 @@ public partial class LevelGenerator : Node2D
 													  "CORSA CONTINUA",
 													  "TRATTI LUNGHI • SALTI AMPI",
 													  PortalColorContinuous,
+													  localSurfacePos),
+												  StageMode.BossArena => new PortalSpec(
+													  StageMode.BossArena,
+													  "BOSS ARENA",
+													  "ARCONTE DEL VUOTO • RELIQUIA EPICA",
+													  PortalColorDeathRun,
 													  localSurfacePos),
 													  _ => new PortalSpec(
 														  StageMode.VerticalTower,
@@ -2400,7 +2447,7 @@ public partial class LevelGenerator : Node2D
 					return;
 				}
 
-				if (EnemyScene is not null && slotWidth >= 175f && rng.NextFloat() < 0.38f)
+				if (slotWidth >= 165f && rng.NextFloat() < 0.55f)
 				{
 					SpawnEnemyOnPlatform(slotX, surfaceY, slotWidth);
 				}
@@ -2870,8 +2917,15 @@ public partial class LevelGenerator : Node2D
 
 			private void SpawnEnemyOnPlatform(float platX, float surfaceY, float width)
 			{
-				if (_container is null || EnemyScene is null)
+				if (_container is null)
 				{
+					return;
+				}
+
+				if (EnemyScene is null)
+				{
+					var rng = new Xorshift64(_currentSeed ^ (ulong)Mathf.RoundToInt(platX * 31f + surfaceY * 17f));
+					SpawnProceduralEnemyOnPlatform(platX, surfaceY, width, _currentMode is StageMode.DeathRun or StageMode.LaserChase, ref rng);
 					return;
 				}
 
@@ -3191,12 +3245,25 @@ public partial class LevelGenerator : Node2D
 
 			private void ApplyHazardHit(string label)
 			{
-				if (_hazardCooldown > 0f || Player is CharacterBody2d { IsInvulnerable: true })
+				if (Player is CharacterBody2d dodgePlayer && dodgePlayer.IsInvulnerable)
+				{
+					dodgePlayer.NotifyPerfectDodge(dodgePlayer.GlobalPosition, unchecked((ulong)label.GetHashCode() + _hazardDodgeCounter));
+					return;
+				}
+
+				if (_hazardCooldown > 0f)
 				{
 					return;
 				}
 
+				if (Player is CharacterBody2d shieldPlayer && shieldPlayer.TryConsumeKineticShield())
+				{
+					_hazardCooldown = 0.6f;
+					return;
+				}
+
 				_hazardCooldown = 0.75f;
+				SoundManager.Instance?.PlayDamage();
 				Vitality?.TakeDamage(HazardDamage, this);
 				if (_currentMode == StageMode.ContinuousRun && Player is CharacterBody2d playerBody)
 				{
@@ -3713,6 +3780,7 @@ public partial class LevelGenerator : Node2D
 			private void OnPickupCollected(float amount)
 			{
 				_orbsCollectedThisRun++;
+				SoundManager.Instance?.PlayOrbPickup();
 				Vitality?.ModifyVitality(amount);
 				if (Player is CharacterBody2d playerBody)
 				{
@@ -3818,6 +3886,7 @@ public partial class LevelGenerator : Node2D
 
 				(string title, string sub) = _currentMode switch
 				{
+					StageMode.BossArena => ($"LV.{_levelNumber:00}  •  BOSS ARENA", "SCONFIGGI L'ARCONTE DEL VUOTO • SPARA CON CLICK SINISTRO"),
 					StageMode.ReverseRun => ($"LV.{_levelNumber:00}  •  PERCORSO INVERSO", "PROCEDI VERSO SINISTRA (DX -> SX) • VENTO CONTRARIO"),
 					StageMode.DeathRun => ($"LV.{_levelNumber:00}  •  DEATH RUN", "TEMPO VELOCE • NESSUN CHECKPOINT (+12s ALLA FINE)"),
 					StageMode.LaserChase => ($"LV.{_levelNumber:00}  •  VOID CHASE", "NON FERMARTI! LA CORRUZIONE TI INSEGUE (+14s ALLA FINE)"),
@@ -3844,6 +3913,7 @@ public partial class LevelGenerator : Node2D
 				{
 					string modeName = _currentMode switch
 					{
+						StageMode.BossArena => "BOSS ARENA",
 						StageMode.ReverseRun => "PERCORSO INVERSO (DX -> SX)",
 						StageMode.DeathRun => "DEATH RUN",
 						StageMode.LaserChase => "VOID CHASE",
@@ -3954,14 +4024,16 @@ public partial class LevelGenerator : Node2D
 				{
 					HorizontalAlignment = HorizontalAlignment.Center
 				};
-				_gameOverStatsLabel.AddThemeFontSizeOverride("font_size", 11);
-				_gameOverStatsLabel.AddThemeColorOverride("font_color", new Color(0.82f, 0.85f, 0.92f));
+				_gameOverStatsLabel.AddThemeFontSizeOverride("font_size", 13);
+				_gameOverStatsLabel.AddThemeColorOverride("font_color", new Color(0.86f, 0.90f, 0.96f));
 				vbox.AddChild(_gameOverStatsLabel);
+
+				BuildMetaShopSection(vbox);
 
 				_retryButton = new Button
 				{
-					Text = "Ricomincia",
-					CustomMinimumSize = new Vector2(150f, 30f),
+					Text = "Nuova Run [INVIO / R]",
+					CustomMinimumSize = new Vector2(210f, 38f),
 					SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter
 				};
 				_retryButton.Pressed += OnRetryPressed;
@@ -3989,10 +4061,18 @@ public partial class LevelGenerator : Node2D
 					GetTree().Paused = true;
 				}
 
+				int kills = RunManager.Instance?.EnemiesKilledCount ?? 0;
+				int bosses = RunManager.Instance?.BossesDefeatedCount ?? 0;
+				int dodges = RunManager.Instance?.PerfectDodgesCount ?? 0;
+				int maxCombo = RunManager.Instance?.HighestCombo ?? 0;
+				int earnedEchoes = MetaProgression.Instance?.AwardRunEchoes(_levelNumber, kills, bosses, _orbsCollectedThisRun, dodges) ?? 0;
+
 				if (_gameOverStatsLabel is not null)
 				{
-					_gameOverStatsLabel.Text = $"Livello {_levelNumber}  •  Orbi {_orbsCollectedThisRun}";
+					_gameOverStatsLabel.Text = $"Livello {_levelNumber}  •  Nemici {kills}  •  Boss {bosses}  •  Schivate {dodges}  •  Max Combo x{maxCombo}  •  Orbi {_orbsCollectedThisRun}";
 				}
+
+				RefreshMetaShopUi(earnedEchoes);
 
 				if (_gameOverLayer is not null)
 				{

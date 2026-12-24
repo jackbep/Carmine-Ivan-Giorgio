@@ -1,4 +1,9 @@
+using System;
+using System.Collections.Generic;
+using CarmineGame.Autoload;
+using CarmineGame.Combat;
 using CarmineGame.Components;
+using CarmineGame.Resources;
 using Godot;
 
 public partial class CharacterBody2d : CharacterBody2D
@@ -91,6 +96,7 @@ public partial class CharacterBody2d : CharacterBody2D
 	[Export] public bool ManageCamera = true;
 	[Export] public float CameraSmoothingSpeed = 8.5f;
 	[Export(PropertyHint.Range, "0.25,4.0,0.05")] public float CameraZoom = 1.0f;
+	[Export] public bool AutoReloadOnDeath = false;
 
 	private const int UnconstrainedCameraLimit = 10_000_000;
 	private const double DeathReloadDelaySeconds = 0.5;
@@ -108,6 +114,7 @@ public partial class CharacterBody2d : CharacterBody2D
 	private static readonly StringName ActionDash = new("dash");
 
 	private static readonly NodePath VitalityComponentPath = new("VitalityComponent");
+	private static readonly NodePath StatSheetPath = new("StatSheet");
 	private static readonly NodePath AnimatedSpritePath = new("AnimatedSprite2D");
 	private static readonly NodePath CollisionShapePath = new("CollisionShape2D");
 	private static readonly NodePath ModulateAlphaPath = new("modulate:a");
@@ -120,6 +127,8 @@ public partial class CharacterBody2d : CharacterBody2D
 	private static readonly StringName AnimGrab = new("grab");
 
 	private VitalityComponent? _vitalityComponent;
+	private StatSheet? _statSheet;
+	private PlayerWeapon? _weapon;
 	private Camera2D? _camera;
 	private AnimatedSprite2D? _sprite;
 	private CollisionShape2D? _collisionShape;
@@ -133,9 +142,15 @@ public partial class CharacterBody2d : CharacterBody2D
 	private CanvasLayer? _topHudLayer;
 	private Label? _speedCounterLabel;
 	private Label? _orbBarLabel;
+	private Label? _dashPipsLabel;
 	private ColorRect? _orbBarFill;
 	private int _lastDisplayedSpeed = -1;
 	private float _lastDisplayedOrbRatio = -1f;
+	private int _lastDisplayedDashCharges = -1;
+	private int _lastDisplayedMaxDashCharges = -1;
+	private float _perfectDodgeCooldown;
+	private ulong _lastDodgedSourceId;
+	private float _kineticShieldTimer;
 
 	private Vector2 _baseVisualScale = Vector2.One;
 	private Vector2 _baseVisualPosition = Vector2.Zero;
@@ -200,16 +215,68 @@ public partial class CharacterBody2d : CharacterBody2D
 	public bool IsGrabbingLedge => _isGrabbingLedge || _isClimbingLedge;
 	public bool IsDashing => _dashTimer > 0f || _isOverdriveDashing;
 	public bool IsInvulnerable => _dashTimer > 0f || _isOverdriveDashing || _postDashGraceTimer > 0f;
+	public bool IsDead => _isDead;
+	public float FacingDirection => _facingDirection;
 	public Vector2 CollisionCenterOffset => _baseCollisionPosition;
 	public int JumpsRemaining => _jumpsRemaining;
-	public int MaxJumpCount => MaxJumps;
+	public int MaxJumpCount => EffectiveMaxJumps;
 	public int CurrentDashCharges => _currentDashCharges;
-	public int MaxDashChargeCount => MaxDashCharges;
+	public int MaxDashChargeCount => EffectiveMaxDashCharges;
 	public float OrbEnergy => _orbEnergy;
 	public float OrbEnergyRatio => MaxOrbEnergy > 0f ? Mathf.Clamp(_orbEnergy / MaxOrbEnergy, 0f, 1f) : 0f;
-	public float DashChargeProgress => _currentDashCharges >= MaxDashCharges
+	public float DashChargeProgress => _currentDashCharges >= EffectiveMaxDashCharges
 	? 1.0f
-	: 1.0f - Mathf.Clamp(_dashChargeTimer / Mathf.Max(0.01f, DashChargeCooldown), 0f, 1f);
+	: 1.0f - Mathf.Clamp(_dashChargeTimer / Mathf.Max(0.01f, EffectiveDashCooldown), 0f, 1f);
+
+	private int EffectiveMaxJumps
+	{
+		get
+		{
+			int bonus = _statSheet is not null && IsInstanceValid(_statSheet)
+				? Mathf.RoundToInt(_statSheet.GetStat(StatType.ExtraJumps))
+				: 0;
+			return Mathf.Max(1, MaxJumps + bonus);
+		}
+	}
+
+	private int EffectiveMaxDashCharges
+	{
+		get
+		{
+			int bonus = _statSheet is not null && IsInstanceValid(_statSheet)
+				? Mathf.RoundToInt(_statSheet.GetStat(StatType.ExtraDashCharges))
+				: 0;
+			return Mathf.Max(1, MaxDashCharges + bonus);
+		}
+	}
+
+	private float EffectiveMoveSpeedScale
+	{
+		get
+		{
+			if (_statSheet is null || !IsInstanceValid(_statSheet))
+			{
+				return 1.0f;
+			}
+
+			float baseSpd = MathF.Max(1f, _statSheet.GetBaseStat(StatType.MoveSpeed));
+			return Mathf.Clamp(_statSheet.GetStat(StatType.MoveSpeed) / baseSpd, 0.3f, 3.0f);
+		}
+	}
+
+	private float EffectiveDashCooldown
+	{
+		get
+		{
+			if (_statSheet is null || !IsInstanceValid(_statSheet))
+			{
+				return DashChargeCooldown;
+			}
+
+			float baseCd = MathF.Max(0.05f, _statSheet.GetBaseStat(StatType.DashCooldown));
+			return Mathf.Clamp(DashChargeCooldown * (_statSheet.GetStat(StatType.DashCooldown) / baseCd), 0.25f, 5.0f);
+		}
+	}
 
 	private bool HasCrouchAnimation => _sprite?.SpriteFrames is not null && _sprite.SpriteFrames.HasAnimation(AnimCrouch);
 	private bool HasSlideAnimation => _sprite?.SpriteFrames is not null && _sprite.SpriteFrames.HasAnimation(AnimSlide);
@@ -218,10 +285,18 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	public override void _Ready()
 	{
+		AddToGroup("player");
 		_baseCollisionLayer = CollisionLayer;
 		_baseCollisionMask = CollisionMask;
-		_jumpsRemaining = Mathf.Max(1, MaxJumps);
-		_currentDashCharges = Mathf.Max(1, MaxDashCharges);
+
+		_statSheet = GetNodeOrNull<StatSheet>(StatSheetPath);
+		if (_statSheet is not null && IsInstanceValid(_statSheet))
+		{
+			_statSheet.OnStatChanged += HandleStatChanged;
+		}
+
+		_jumpsRemaining = EffectiveMaxJumps;
+		_currentDashCharges = EffectiveMaxDashCharges;
 
 		_vitalityComponent = GetNodeOrNull<VitalityComponent>(VitalityComponentPath);
 		if (_vitalityComponent is not null && IsInstanceValid(_vitalityComponent))
@@ -236,6 +311,10 @@ public partial class CharacterBody2d : CharacterBody2D
 		InitializeCollisionShape();
 		InitializeVisualNodes();
 		CreateTopScreenHud();
+
+		_weapon = new PlayerWeapon { Name = "PlayerWeapon" };
+		AddChild(_weapon);
+
 		if (ManageCamera)
 		{
 			EnsureCamera();
@@ -247,6 +326,11 @@ public partial class CharacterBody2d : CharacterBody2D
 		if (_vitalityComponent is not null && IsInstanceValid(_vitalityComponent))
 		{
 			_vitalityComponent.OnVitalityDepleted -= HandleDeath;
+		}
+
+		if (_statSheet is not null && IsInstanceValid(_statSheet))
+		{
+			_statSheet.OnStatChanged -= HandleStatChanged;
 		}
 
 		if (_reloadTimer is not null && IsInstanceValid(_reloadTimer))
@@ -262,6 +346,67 @@ public partial class CharacterBody2d : CharacterBody2D
 		_activeRunTrail = null;
 		_reloadTimer = null;
 		_ledgePlatformBody = null;
+	}
+
+	public void SetProjectileContainer(Node2D? container)
+	{
+		if (_weapon is not null && IsInstanceValid(_weapon))
+		{
+			_weapon.ProjectileContainer = container;
+		}
+	}
+
+	public void NotifyPerfectDodge(Vector2 pos, ulong sourceId)
+	{
+		if (_isDead || (_perfectDodgeCooldown > 0f && _lastDodgedSourceId == sourceId))
+		{
+			return;
+		}
+
+		_perfectDodgeCooldown = 0.38f;
+		_lastDodgedSourceId = sourceId;
+
+		EventBus.Instance?.EmitPerfectDodgePerformed(pos);
+		SoundManager.Instance?.PlayPerfectDodge();
+		EventBus.Instance?.EmitWorldPopup(GlobalPosition + _baseCollisionPosition + new Vector2(0f, -34f), "SCHIVATA PERFETTA!", new Color("#4ef29b"));
+
+		if (RunManager.Instance is not null && RunManager.Instance.HasRelic("temporal_parry"))
+		{
+			int stacks = RunManager.Instance.GetRelicStacks("temporal_parry");
+			int maxCharges = EffectiveMaxDashCharges;
+			if (_currentDashCharges < maxCharges)
+			{
+				_currentDashCharges = Mathf.Min(maxCharges, _currentDashCharges + 1);
+				EmitSignal(SignalName.DashChargesChanged, _currentDashCharges, maxCharges);
+			}
+
+			_weapon?.FireCounterBolts(GlobalPosition + _baseCollisionPosition, 4 * stacks);
+		}
+	}
+
+	public bool TryConsumeKineticShield()
+	{
+		if (RunManager.Instance is null || !RunManager.Instance.HasRelic("kinetic_shield") || _kineticShieldTimer > 0f)
+		{
+			return false;
+		}
+
+		_kineticShieldTimer = 10.0f;
+		_vitalityComponent?.StartInvulnerability(0.85f);
+		SoundManager.Instance?.PlayPerfectDodge();
+		EventBus.Instance?.EmitWorldPopup(GlobalPosition + _baseCollisionPosition + new Vector2(0f, -34f), "SCUDO CINETICO!", new Color("#38f2ff"));
+		return true;
+	}
+
+	private void HandleStatChanged(StatType stat, float newValue)
+	{
+		if (stat == StatType.ExtraDashCharges)
+		{
+			int maxCharges = EffectiveMaxDashCharges;
+			_currentDashCharges = Mathf.Min(maxCharges, _currentDashCharges + 1);
+			EmitSignal(SignalName.DashChargesChanged, _currentDashCharges, maxCharges);
+			UpdateTopHud();
+		}
 	}
 
 	public Camera2D EnsureCamera()
@@ -375,7 +520,17 @@ public partial class CharacterBody2d : CharacterBody2D
 		float dt = (float)delta;
 		Vector2 velocity = Velocity;
 		bool onFloor = IsOnFloor();
-		int maxJumps = Mathf.Max(1, MaxJumps);
+		int maxJumps = EffectiveMaxJumps;
+
+		if (_perfectDodgeCooldown > 0f)
+		{
+			_perfectDodgeCooldown = MathF.Max(0f, _perfectDodgeCooldown - dt);
+		}
+
+		if (_kineticShieldTimer > 0f)
+		{
+			_kineticShieldTimer = MathF.Max(0f, _kineticShieldTimer - dt);
+		}
 
 		UpdatePlatformModifiers(dt, onFloor);
 		UpdateDashCharges(dt);
@@ -570,6 +725,7 @@ public partial class CharacterBody2d : CharacterBody2D
 						_jumpBufferTimer = 0f;
 						_coyoteTimer = 0f;
 						_squashStretch = new Vector2(0.82f, 1.20f);
+						SoundManager.Instance?.PlayJump(false);
 					}
 				}
 				else
@@ -586,6 +742,7 @@ public partial class CharacterBody2d : CharacterBody2D
 						_jumpBufferTimer = 0f;
 						_lastAirVerticalVelocity = 0f;
 						_squashStretch = new Vector2(0.78f, 1.24f);
+						SoundManager.Instance?.PlayJump(true);
 
 						if (_sprite?.SpriteFrames is not null && _sprite.SpriteFrames.HasAnimation(AnimJump))
 						{
@@ -675,7 +832,7 @@ public partial class CharacterBody2d : CharacterBody2D
 						_momentumBonusSpeed += MomentumBuildRate * dt;
 					}
 
-					float uncappedTargetSpeed = (SprintSpeed + _momentumBonusSpeed) * _surfaceSpeedMultiplier * _speedBoostMultiplier;
+					float uncappedTargetSpeed = (SprintSpeed * EffectiveMoveSpeedScale + _momentumBonusSpeed) * _surfaceSpeedMultiplier * _speedBoostMultiplier;
 					float moveStep = onFloor && reversing
 					? Mathf.Max(accel, friction)
 					: accel;
@@ -1053,7 +1210,7 @@ public partial class CharacterBody2d : CharacterBody2D
 		}
 
 		// Se l'animazione "grab" non e' in loop, sincronizza la risalita sulla durata reale dei frame
-		if (!_sprite.SpriteFrames.GetAnimationLoop(AnimGrab))
+		if (_sprite.SpriteFrames.GetAnimationLoopMode(AnimGrab) == SpriteFrames.LoopMode.None)
 		{
 			int count = _sprite.SpriteFrames.GetFrameCount(AnimGrab);
 			double fps = _sprite.SpriteFrames.GetAnimationSpeed(AnimGrab);
@@ -1135,6 +1292,16 @@ public partial class CharacterBody2d : CharacterBody2D
 		_orbBarLabel.AddThemeColorOverride("font_color", new Color("#ffbe3b"));
 		panel.AddChild(_orbBarLabel);
 
+		_dashPipsLabel = new Label
+		{
+			Text = "SCATTI: ■ ■ ■",
+			HorizontalAlignment = HorizontalAlignment.Center,
+			MouseFilter = Control.MouseFilterEnum.Ignore
+		};
+		_dashPipsLabel.AddThemeFontSizeOverride("font_size", 10);
+		_dashPipsLabel.AddThemeColorOverride("font_color", new Color("#38f2ff"));
+		panel.AddChild(_dashPipsLabel);
+
 		_topHudLayer.AddChild(panel);
 		AddChild(_topHudLayer);
 		UpdateTopHud();
@@ -1176,11 +1343,30 @@ public partial class CharacterBody2d : CharacterBody2D
 				_orbBarLabel.AddThemeColorOverride("font_color", ratio >= 0.99f ? new Color("#4ef29b") : OverdriveDashTint);
 			}
 		}
+
+		int maxCharges = EffectiveMaxDashCharges;
+		if (_dashPipsLabel is not null && (_currentDashCharges != _lastDisplayedDashCharges || maxCharges != _lastDisplayedMaxDashCharges))
+		{
+			_lastDisplayedDashCharges = _currentDashCharges;
+			_lastDisplayedMaxDashCharges = maxCharges;
+			Span<char> chars = stackalloc char[maxCharges * 2];
+			int pos = 0;
+			for (int i = 0; i < maxCharges; i++)
+			{
+				chars[pos++] = i < _currentDashCharges ? '■' : '□';
+				if (i + 1 < maxCharges)
+				{
+					chars[pos++] = ' ';
+				}
+			}
+
+			_dashPipsLabel.Text = new string(chars[..pos]);
+		}
 	}
 
 	private void UpdateDashCharges(float dt)
 	{
-		int maxCharges = Mathf.Max(1, MaxDashCharges);
+		int maxCharges = EffectiveMaxDashCharges;
 		if (_currentDashCharges >= maxCharges)
 		{
 			_currentDashCharges = maxCharges;
@@ -1194,7 +1380,7 @@ public partial class CharacterBody2d : CharacterBody2D
 			_currentDashCharges++;
 			if (_currentDashCharges < maxCharges)
 			{
-				_dashChargeTimer += Mathf.Max(0.1f, DashChargeCooldown);
+				_dashChargeTimer += Mathf.Max(0.1f, EffectiveDashCooldown);
 			}
 			else
 			{
@@ -1390,7 +1576,7 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private void StartDash(bool asCrouchDash)
 	{
-		int maxCharges = Mathf.Max(1, MaxDashCharges);
+		int maxCharges = EffectiveMaxDashCharges;
 		if (_currentDashCharges <= 0)
 		{
 			return;
@@ -1399,11 +1585,18 @@ public partial class CharacterBody2d : CharacterBody2D
 		_currentDashCharges--;
 		if (_dashChargeTimer <= 0f)
 		{
-			_dashChargeTimer = Mathf.Max(0.1f, DashChargeCooldown);
+			_dashChargeTimer = Mathf.Max(0.1f, EffectiveDashCooldown);
 		}
 
 		EmitSignal(SignalName.DashChargesChanged, _currentDashCharges, maxCharges);
 		EndSlideVisuals();
+		SoundManager.Instance?.PlayDash(false);
+
+		if (RunManager.Instance is not null && RunManager.Instance.HasRelic("explosive_step"))
+		{
+			int stacks = RunManager.Instance.GetRelicStacks("explosive_step");
+			_weapon?.TriggerDashShockwave(GlobalPosition + _baseCollisionPosition, 110f, 18f * stacks);
+		}
 
 		_isCrouchDashing = asCrouchDash;
 		_dashTimer = asCrouchDash ? CrouchDashDuration : DashDuration;
@@ -1448,6 +1641,7 @@ public partial class CharacterBody2d : CharacterBody2D
 		_postDashGraceTimer = 0f;
 		_ghostSpawnTimer = 0f;
 		EndSlideVisuals();
+		SoundManager.Instance?.PlayDash(true);
 
 		SetDashInvulnerability(true);
 
@@ -1750,7 +1944,7 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private void HandleDeath()
 	{
-		if (_isDead || IsInvulnerable)
+		if (_isDead)
 		{
 			return;
 		}
@@ -1776,13 +1970,14 @@ public partial class CharacterBody2d : CharacterBody2D
 		SetProcessInput(false);
 		SetProcessUnhandledInput(false);
 
-		GD.Print("Player morto: vitalita esaurita (0%). Ricaricamento della scena...");
-
-		SceneTree? tree = GetTree();
-		if (tree is not null)
+		if (AutoReloadOnDeath)
 		{
-			_reloadTimer = tree.CreateTimer(DeathReloadDelaySeconds, processAlways: false);
-			_reloadTimer.Timeout += HandleReloadTimeout;
+			SceneTree? tree = GetTree();
+			if (tree is not null)
+			{
+				_reloadTimer = tree.CreateTimer(DeathReloadDelaySeconds, processAlways: false);
+				_reloadTimer.Timeout += HandleReloadTimeout;
+			}
 		}
 	}
 
