@@ -25,7 +25,11 @@ public enum StatType
 	ExtraJumps,
 	ExtraDashCharges,
 	ExplosionRadius,
-	ChainLightningCount
+	ChainLightningCount,
+	DamageTakenMultiplier,
+	EchoShotChance,
+	CryoDuration,
+	AbilityCooldownScale
 }
 
 /// <summary>

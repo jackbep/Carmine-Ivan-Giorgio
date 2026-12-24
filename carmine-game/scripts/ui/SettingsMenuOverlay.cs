@@ -24,8 +24,12 @@ public partial class SettingsMenuOverlay : CanvasLayer
 	private Button? _resUpButton;
 	private Button? _soundButton;
 	private Button? _resumeButton;
+	private Button? _restartButton;
+	private Button? _menuButton;
 	private HSlider? _fovSlider;
+	private HSlider? _volumeSlider;
 	private Label? _fovValueLabel;
+	private Label? _volumeValueLabel;
 	private Label? _resolutionValueLabel;
 	private Label? _resolutionHintLabel;
 	private bool _wasPausedBeforeOpen;
@@ -73,6 +77,16 @@ public partial class SettingsMenuOverlay : CanvasLayer
 			_resumeButton.Pressed -= OnResumePressed;
 		}
 
+		if (_restartButton is not null && IsInstanceValid(_restartButton))
+		{
+			_restartButton.Pressed -= OnRestartRunPressed;
+		}
+
+		if (_menuButton is not null && IsInstanceValid(_menuButton))
+		{
+			_menuButton.Pressed -= OnMainMenuPressed;
+		}
+
 		if (_soundButton is not null && IsInstanceValid(_soundButton))
 		{
 			_soundButton.Pressed -= OnSoundPressed;
@@ -81,6 +95,11 @@ public partial class SettingsMenuOverlay : CanvasLayer
 		if (_fovSlider is not null && IsInstanceValid(_fovSlider))
 		{
 			_fovSlider.ValueChanged -= OnFovSliderChanged;
+		}
+
+		if (_volumeSlider is not null && IsInstanceValid(_volumeSlider))
+		{
+			_volumeSlider.ValueChanged -= OnVolumeSliderChanged;
 		}
 
 		if (Visible && IsInsideTree())
@@ -293,6 +312,54 @@ public partial class SettingsMenuOverlay : CanvasLayer
 		_soundButton.Pressed += OnSoundPressed;
 		soundRow.AddChild(_soundButton);
 
+		// Row 5: Master Volume slider
+		var volRow = new HBoxContainer();
+		volRow.AddThemeConstantOverride("separation", 10);
+		vbox.AddChild(volRow);
+
+		var volTitle = new Label
+		{
+			Text = "Volume Audio",
+			CustomMinimumSize = new Vector2(115f, 0f),
+			VerticalAlignment = VerticalAlignment.Center
+		};
+		volTitle.AddThemeFontSizeOverride("font_size", 14);
+		volTitle.AddThemeColorOverride("font_color", TextColor);
+		volRow.AddChild(volTitle);
+
+		_volumeSlider = new HSlider
+		{
+			MinValue = 0.0,
+			MaxValue = 1.0,
+			Step = 0.05,
+			SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+			CustomMinimumSize = new Vector2(140f, 24f)
+		};
+		_volumeSlider.ValueChanged += OnVolumeSliderChanged;
+		volRow.AddChild(_volumeSlider);
+
+		_volumeValueLabel = new Label
+		{
+			CustomMinimumSize = new Vector2(52f, 0f),
+			HorizontalAlignment = HorizontalAlignment.Right,
+			VerticalAlignment = VerticalAlignment.Center
+		};
+		_volumeValueLabel.AddThemeFontSizeOverride("font_size", 14);
+		_volumeValueLabel.AddThemeColorOverride("font_color", AccentColor);
+		volRow.AddChild(_volumeValueLabel);
+
+		var btnRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+		btnRow.AddThemeConstantOverride("separation", 10);
+		vbox.AddChild(btnRow);
+
+		_restartButton = CreateStyledButton("Riavvia Run", new Vector2(126f, 36f));
+		_restartButton.Pressed += OnRestartRunPressed;
+		btnRow.AddChild(_restartButton);
+
+		_menuButton = CreateStyledButton("Menu Principale", new Vector2(138f, 36f));
+		_menuButton.Pressed += OnMainMenuPressed;
+		btnRow.AddChild(_menuButton);
+
 		_resumeButton = CreateStyledButton("Riprendi (ESC)", new Vector2(190f, 38f));
 		_resumeButton.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
 		_resumeButton.Pressed += OnResumePressed;
@@ -349,14 +416,49 @@ public partial class SettingsMenuOverlay : CanvasLayer
 		{
 			_soundButton.Text = mgr.SoundEnabled ? "AUDIO: ATTIVO" : "AUDIO: MUTO";
 		}
+
+		if (_volumeSlider is not null)
+		{
+			_volumeSlider.SetValueNoSignal(mgr.MasterVolume);
+		}
+
+		if (_volumeValueLabel is not null)
+		{
+			_volumeValueLabel.Text = $"{Mathf.RoundToInt(mgr.MasterVolume * 100f)}%";
+		}
 	}
 
 	private void OnFullscreenPressed() => SettingsManager.Instance?.ToggleFullscreen();
 	private void OnResolutionDownPressed() => SettingsManager.Instance?.DecreaseResolution();
 	private void OnResolutionUpPressed() => SettingsManager.Instance?.IncreaseResolution();
 	private void OnFovSliderChanged(double value) => SettingsManager.Instance?.SetCameraZoom((float)value);
+	private void OnVolumeSliderChanged(double value) => SettingsManager.Instance?.SetMasterVolume((float)value);
 	private void OnSoundPressed() => SettingsManager.Instance?.ToggleSound();
 	private void OnResumePressed() => CloseMenu();
+
+	private void OnRestartRunPressed()
+	{
+		CloseMenu();
+		if (IsInsideTree())
+		{
+			GetTree().Paused = false;
+			RunManager.SkipTitleOnNextLoad = true;
+			RunManager.Instance?.StartNewRun();
+			GetTree().ReloadCurrentScene();
+		}
+	}
+
+	private void OnMainMenuPressed()
+	{
+		CloseMenu();
+		if (IsInsideTree())
+		{
+			GetTree().Paused = false;
+			RunManager.SkipTitleOnNextLoad = false;
+			RunManager.Instance?.StartNewRun();
+			GetTree().ReloadCurrentScene();
+		}
+	}
 
 	private static StyleBoxFlat CreatePanelStyle()
 	{

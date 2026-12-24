@@ -20,6 +20,9 @@ public partial class VoidBoss : CharacterBody2D, IDamageableEnemy
 	private static readonly Color BossColor = new("#ff3b5c");
 	private static readonly Color Phase2Color = new("#ffbe3b");
 	private static readonly Color BossFill = new("#150b18");
+	private static readonly StringName GroupEnemies = new("enemies");
+	private static readonly StringName GroupPlayer = new("player");
+	private static readonly NodePath VitalityPath = new("VitalityComponent");
 
 	private enum BossPattern
 	{
@@ -36,6 +39,8 @@ public partial class VoidBoss : CharacterBody2D, IDamageableEnemy
 	private int _levelScaling = 1;
 	private float _time;
 	private float _flashTimer;
+	private float _slowTimer;
+	private float _slowFactor = 1.0f;
 	private float _patternTimer = 1.4f;
 	private float _subBurstTimer;
 	private int _burstsRemaining;
@@ -54,6 +59,7 @@ public partial class VoidBoss : CharacterBody2D, IDamageableEnemy
 	public Node2D EnemyNode => this;
 	public bool IsAlive => !_dead;
 	public float ContactDamage => 12f;
+	public float HealthRatio => HpRatio;
 	public float HpRatio => _maxHp > 0f ? Mathf.Clamp(_hp / _maxHp, 0f, 1f) : 0f;
 	public bool IsPhase2 => _isPhase2;
 
@@ -83,7 +89,7 @@ public partial class VoidBoss : CharacterBody2D, IDamageableEnemy
 
 	public override void _Ready()
 	{
-		AddToGroup("enemies");
+		AddToGroup(GroupEnemies);
 		CollisionLayer = EnemyBodyLayer;
 		CollisionMask = WorldLayer;
 
@@ -140,6 +146,15 @@ public partial class VoidBoss : CharacterBody2D, IDamageableEnemy
 			_flashTimer = MathF.Max(0f, _flashTimer - dt);
 		}
 
+		if (_slowTimer > 0f)
+		{
+			_slowTimer = MathF.Max(0f, _slowTimer - dt);
+			if (_slowTimer <= 0f)
+			{
+				_slowFactor = 1.0f;
+			}
+		}
+
 		if (!_isPhase2 && _hp <= _maxHp * 0.5f)
 		{
 			_isPhase2 = true;
@@ -150,12 +165,23 @@ public partial class VoidBoss : CharacterBody2D, IDamageableEnemy
 
 		if (_target is null || !IsInstanceValid(_target))
 		{
-			_target = GetTree()?.GetFirstNodeInGroup("player") as CharacterBody2D;
+			_target = GetTree()?.GetFirstNodeInGroup(GroupPlayer) as CharacterBody2D;
 		}
 
-		ProcessBossAi(dt);
+		ProcessBossAi(dt * _slowFactor);
 		CheckContactDamage();
 		QueueRedraw();
+	}
+
+	public void ApplySlow(float factor, float duration)
+	{
+		if (_dead)
+		{
+			return;
+		}
+
+		_slowFactor = Mathf.Min(_slowFactor, Mathf.Clamp(factor, 0.55f, 1.0f));
+		_slowTimer = Mathf.Max(_slowTimer, duration * 0.6f);
 	}
 
 	private void ProcessBossAi(float dt)
@@ -277,7 +303,7 @@ public partial class VoidBoss : CharacterBody2D, IDamageableEnemy
 			return;
 		}
 
-		VitalityComponent? vit = player.GetNodeOrNull<VitalityComponent>("VitalityComponent");
+		VitalityComponent? vit = player.GetNodeOrNull<VitalityComponent>(VitalityPath);
 		if (vit is not null && !vit.IsInvulnerable)
 		{
 			if (!player.TryConsumeKineticShield())

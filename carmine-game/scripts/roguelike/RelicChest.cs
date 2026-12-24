@@ -6,7 +6,9 @@ namespace CarmineGame.Roguelike;
 public enum ShrineKind
 {
 	RelicChest,
-	VoidMerchant
+	VoidMerchant,
+	WeaponPedestal,
+	ChronoFountain
 }
 
 /// <summary>
@@ -38,9 +40,15 @@ public partial class RelicChest : Area2D
 
 		_promptLabel = new Label
 		{
-			Text = kind == ShrineKind.VoidMerchant ? "E • MERCANTE DEL VUOTO" : "E • APRI RELIQUIA",
-			Position = new Vector2(-100f, -48f),
-			CustomMinimumSize = new Vector2(200f, 20f),
+			Text = kind switch
+			{
+				ShrineKind.VoidMerchant => "E • MERCANTE DEL VUOTO",
+				ShrineKind.WeaponPedestal => "E • ARMERIA DEL VUOTO",
+				ShrineKind.ChronoFountain => "E • FONTANA CRONO (+30s)",
+				_ => "E • APRI RELIQUIA"
+			},
+			Position = new Vector2(-115f, -48f),
+			CustomMinimumSize = new Vector2(230f, 20f),
 			HorizontalAlignment = HorizontalAlignment.Center,
 			Visible = false,
 			MouseFilter = Control.MouseFilterEnum.Ignore,
@@ -67,12 +75,12 @@ public partial class RelicChest : Area2D
 		if (_promptLabel is not null)
 		{
 			_promptLabel.Visible = _playerInside && !_consumed;
-			_promptLabel.Position = new Vector2(-100f, -48f + Mathf.Sin(_time * 4f) * 2.5f);
+			_promptLabel.Position = new Vector2(-115f, -48f + Mathf.Sin(_time * 4f) * 2.5f);
 		}
 
 		if (_playerInside && !_consumed && IsInteractPressed())
 		{
-			if (_kind == ShrineKind.RelicChest)
+			if (_kind != ShrineKind.VoidMerchant)
 			{
 				_consumed = true;
 			}
@@ -102,7 +110,13 @@ public partial class RelicChest : Area2D
 
 	public override void _Draw()
 	{
-		Color accent = _kind == ShrineKind.VoidMerchant ? new Color("#b88cff") : new Color("#ffbe3b");
+		Color accent = _kind switch
+		{
+			ShrineKind.VoidMerchant => new Color("#b88cff"),
+			ShrineKind.WeaponPedestal => new Color("#38f2ff"),
+			ShrineKind.ChronoFountain => new Color("#4ef29b"),
+			_ => new Color("#ffbe3b")
+		};
 		if (_consumed)
 		{
 			accent = new Color(0.35f, 0.38f, 0.45f, 0.6f);
@@ -115,6 +129,26 @@ public partial class RelicChest : Area2D
 			DrawRect(new Rect2(-18f, -14f, 36f, 26f), accent, false, 2f);
 			DrawCircle(new Vector2(0f, -24f + bob), 8f, new Color(accent, 0.25f));
 			DrawCircle(new Vector2(0f, -24f + bob), 4.5f, accent);
+		}
+		else if (_kind == ShrineKind.WeaponPedestal)
+		{
+			DrawRect(new Rect2(-16f, -6f, 32f, 18f), new Color("#101a26"));
+			DrawRect(new Rect2(-16f, -6f, 32f, 18f), accent, false, 2f);
+			if (!_consumed)
+			{
+				DrawLine(new Vector2(-12f, -16f + bob), new Vector2(12f, -16f + bob), accent, 3.5f);
+				DrawCircle(new Vector2(12f, -16f + bob), 3.5f, Colors.White);
+			}
+		}
+		else if (_kind == ShrineKind.ChronoFountain)
+		{
+			DrawRect(new Rect2(-18f, -4f, 36f, 16f), new Color("#10221c"));
+			DrawRect(new Rect2(-18f, -4f, 36f, 16f), accent, false, 2f);
+			if (!_consumed)
+			{
+				DrawArc(new Vector2(0f, -16f + bob), 9f, 0f, Mathf.Tau, 20, accent, 2f);
+				DrawCircle(new Vector2(0f, -16f + bob), 4f, Colors.White);
+			}
 		}
 		else
 		{

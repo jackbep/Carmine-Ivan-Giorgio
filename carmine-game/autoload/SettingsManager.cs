@@ -18,6 +18,7 @@ public partial class SettingsManager : Node
 	private const string KeyResolutionHeight = "resolution_height";
 	private const string KeyCameraZoom = "camera_zoom";
 	private const string KeySoundEnabled = "sound_enabled";
+	private const string KeyMasterVolume = "master_volume";
 	private const int DefaultResolutionIndex = 3; // 1920x1080
 	public const float DefaultCameraZoom = 1.0f;
 	public const float MinCameraZoom = 0.5f;
@@ -41,6 +42,7 @@ public partial class SettingsManager : Node
 	public int ResolutionIndex { get; private set; } = DefaultResolutionIndex;
 	public float CameraZoom { get; private set; } = DefaultCameraZoom;
 	public bool SoundEnabled { get; private set; } = true;
+	public float MasterVolume { get; private set; } = 0.75f;
 	public Vector2I CurrentResolution => ResolutionPresets[ResolutionIndex];
 	public int PresetCount => ResolutionPresets.Length;
 	public bool CanDecreaseResolution => ResolutionIndex > 0;
@@ -152,6 +154,32 @@ public partial class SettingsManager : Node
 		OnSettingsChanged?.Invoke();
 	}
 
+	public void SetMasterVolume(float volume)
+	{
+		float clamped = MathF.Round(Mathf.Clamp(volume, 0f, 1f), 2);
+		if (Mathf.IsEqualApprox(MasterVolume, clamped))
+		{
+			return;
+		}
+
+		MasterVolume = clamped;
+		if (SoundManager.Instance is not null)
+		{
+			SoundManager.Instance.MasterVolume = MasterVolume;
+		}
+
+		SaveSettings();
+		OnSettingsChanged?.Invoke();
+	}
+
+	public void OpenSettingsMenu()
+	{
+		if (_overlay is not null && IsInstanceValid(_overlay))
+		{
+			_overlay.OpenMenu();
+		}
+	}
+
 	public void ApplyCameraZoom()
 	{
 		if (!IsInsideTree())
@@ -186,6 +214,7 @@ public partial class SettingsManager : Node
 			float savedZoom = (float)config.GetValue(VideoSection, KeyCameraZoom, DefaultCameraZoom);
 			CameraZoom = MathF.Round(Mathf.Clamp(savedZoom, MinCameraZoom, MaxCameraZoom), 2);
 			SoundEnabled = (bool)config.GetValue(VideoSection, KeySoundEnabled, true);
+			MasterVolume = MathF.Round(Mathf.Clamp((float)config.GetValue(VideoSection, KeyMasterVolume, 0.75f), 0f, 1f), 2);
 		}
 		else
 		{
@@ -193,11 +222,13 @@ public partial class SettingsManager : Node
 			ResolutionIndex = DefaultResolutionIndex;
 			CameraZoom = DefaultCameraZoom;
 			SoundEnabled = true;
+			MasterVolume = 0.75f;
 		}
 
 		if (SoundManager.Instance is not null)
 		{
 			SoundManager.Instance.SoundEnabled = SoundEnabled;
+			SoundManager.Instance.MasterVolume = MasterVolume;
 		}
 
 		ApplyVideoSettings();
@@ -214,6 +245,7 @@ public partial class SettingsManager : Node
 		config.SetValue(VideoSection, KeyResolutionHeight, CurrentResolution.Y);
 		config.SetValue(VideoSection, KeyCameraZoom, CameraZoom);
 		config.SetValue(VideoSection, KeySoundEnabled, SoundEnabled);
+		config.SetValue(VideoSection, KeyMasterVolume, MasterVolume);
 
 		Error err = config.Save(SettingsPath);
 		if (err != Error.Ok)

@@ -19,6 +19,12 @@ public partial class Projectile : Area2D
 	private const uint PlayerProjectileLayer = 32u;
 	private const uint EnemyProjectileLayer = 64u;
 
+	private static readonly StringName GroupEnemies = new("enemies");
+	private static readonly StringName GroupEnemyProjectiles = new("enemy_projectiles");
+	private static readonly StringName GroupPlayer = new("player");
+	private static readonly NodePath VitalityPath = new("VitalityComponent");
+	private static readonly NodePath ModulateAlphaPath = new("modulate:a");
+
 	private Vector2 _velocity;
 	private float _damage;
 	private float _lifetime;
@@ -30,6 +36,8 @@ public partial class Projectile : Area2D
 	private int _chainCount;
 	private float _lifestealVitality;
 	private float _homingStrength;
+	private float _cryoDuration;
+	private float _knockbackScale = 1.0f;
 	private float _radius;
 	private Color _color;
 	private bool _destroyed;
@@ -37,6 +45,7 @@ public partial class Projectile : Area2D
 
 	private readonly HashSet<ulong> _hitEnemyIds = new();
 	private Node2D? _homingTarget;
+	private PhysicsRayQueryParameters2D? _bounceRayQuery;
 
 	public void Setup(
 		Vector2 position,
@@ -53,7 +62,9 @@ public partial class Projectile : Area2D
 		int chainCount = 0,
 		float lifestealVitality = 0f,
 		float homingStrength = 0f,
-		Node2D? homingTarget = null)
+		Node2D? homingTarget = null,
+		float cryoDuration = 0f,
+		float knockbackScale = 1.0f)
 	{
 		Position = position;
 		_velocity = velocity;
@@ -70,6 +81,8 @@ public partial class Projectile : Area2D
 		_lifestealVitality = lifestealVitality;
 		_homingStrength = homingStrength;
 		_homingTarget = homingTarget;
+		_cryoDuration = cryoDuration;
+		_knockbackScale = knockbackScale;
 
 		if (isPlayerProjectile)
 		{
@@ -80,6 +93,7 @@ public partial class Projectile : Area2D
 		{
 			CollisionLayer = EnemyProjectileLayer;
 			CollisionMask = WorldLayer | PlayerBodyLayer | PlayerHurtboxLayer;
+			AddToGroup(GroupEnemyProjectiles);
 		}
 
 		Monitorable = false;
@@ -130,7 +144,6 @@ public partial class Projectile : Area2D
 
 		GlobalPosition += _velocity * dt;
 		Rotation = _velocity.Angle();
-		QueueRedraw();
 	}
 
 	private void OnAreaEntered(Area2D area)
@@ -197,14 +210,24 @@ public partial class Projectile : Area2D
 			return;
 		}
 
-		Vector2 knock = _velocity.Normalized() * 140f;
-		enemy.TakeDamage(_damage, _isCrit, knock);
+		float dmg = _damage;
+		if (RunManager.Instance is not null && RunManager.Instance.HasRelic("executioner_edge") && enemy.HealthRatio <= 0.42f)
+		{
+			dmg *= 1.45f;
+		}
+
+		Vector2 knock = _velocity.Normalized() * (140f * _knockbackScale);
+		enemy.TakeDamage(dmg, _isCrit, knock);
+		if (_cryoDuration > 0f)
+		{
+			enemy.ApplySlow(0.55f, _cryoDuration);
+		}
 		SoundManager.Instance?.PlayHit(_isCrit);
 
 		if (_lifestealVitality > 0f && RunManager.Instance is not null)
 		{
-			Node? player = GetTree()?.GetFirstNodeInGroup("player");
-			VitalityComponent? vit = player?.GetNodeOrNull<VitalityComponent>("VitalityComponent");
+			Node? player = GetTree()?.GetFirstNodeInGroup(GroupPlayer);
+			VitalityComponent? vit = player?.GetNodeOrNull<VitalityComponent>(VitalityPath);
 			vit?.ModifyVitality(_lifestealVitality);
 		}
 
@@ -238,7 +261,7 @@ public partial class Projectile : Area2D
 			return;
 		}
 
-		VitalityComponent? vit = player.GetNodeOrNull<VitalityComponent>("VitalityComponent");
+		VitalityComponent? vit = player.GetNodeOrNull<VitalityComponent>(VitalityPath);
 		if (vit is not null && IsInstanceValid(vit))
 		{
 			if (player.TryConsumeKineticShield())
@@ -263,8 +286,10 @@ public partial class Projectile : Area2D
 		if (space is not null)
 		{
 			Vector2 dir = _velocity.Normalized();
-			var query = PhysicsRayQueryParameters2D.Create(GlobalPosition - dir * 10f, GlobalPosition + dir * 18f, WorldLayer);
-			var hit = space.IntersectRay(query);
+			_bounceRayQuery ??= new PhysicsRayQueryParameters2D { CollisionMask = WorldLayer };
+			_bounceRayQuery.From = GlobalPosition - dir * 10f;
+			_bounceRayQuery.To = GlobalPosition + dir * 18f;
+			var hit = space.IntersectRay(_bounceRayQuery);
 			if (hit.TryGetValue("normal", out Variant normalVar))
 			{
 				Vector2 n = (Vector2)normalVar;
@@ -284,7 +309,7 @@ public partial class Projectile : Area2D
 	private void TriggerExplosion(Vector2 center, float radius, float aoeDamage, ulong directHitId)
 	{
 		SoundManager.Instance?.PlayExplosion();
-		var enemies = GetTree()?.GetNodesInGroup("enemies");
+		var enemies = GetTree()?.GetNodesInGroup(GroupEnemies);
 		if (enemies is not null)
 		{
 			float rSq = radius * radius;
@@ -325,7 +350,7 @@ public partial class Projectile : Area2D
 
 	private void TriggerChainLightning(Vector2 origin, int maxChains, float chainDamage, ulong skipId)
 	{
-		var enemies = GetTree()?.GetNodesInGroup("enemies");
+		var enemies = GetTree()?.GetNodesInGroup(GroupEnemies);
 		if (enemies is null)
 		{
 			return;
@@ -362,7 +387,7 @@ public partial class Projectile : Area2D
 						arc.AddPoint(enemy.EnemyNode.GlobalPosition);
 						parent.AddChild(arc);
 						Tween tw = arc.CreateTween();
-						tw.TweenProperty(arc, "modulate:a", 0f, 0.16f);
+						tw.TweenProperty(arc, ModulateAlphaPath, 0f, 0.16f);
 						tw.TweenCallback(Callable.From(arc.QueueFree));
 					}
 
@@ -375,7 +400,7 @@ public partial class Projectile : Area2D
 
 	private Node2D? FindNearestEnemy(Vector2 from, float maxRange)
 	{
-		var enemies = GetTree()?.GetNodesInGroup("enemies");
+		var enemies = GetTree()?.GetNodesInGroup(GroupEnemies);
 		if (enemies is null)
 		{
 			return null;
@@ -425,6 +450,17 @@ public partial class Projectile : Area2D
 		};
 		parent.AddChild(spark);
 		spark.Finished += spark.QueueFree;
+	}
+
+	public void Vaporize()
+	{
+		if (_destroyed)
+		{
+			return;
+		}
+
+		SpawnImpactSpark(GlobalPosition, new Color("#38f2ff"), 4);
+		Destroy();
 	}
 
 	private void Destroy()

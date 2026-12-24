@@ -17,6 +17,7 @@ public partial class VoidShopOverlay : CanvasLayer
 	private Button? _dmgBtn;
 	private Button? _spdBtn;
 	private Button? _relicBtn;
+	private Button? _weaponBtn;
 	private StatSheet? _stats;
 	private VitalityComponent? _vitality;
 	private RelicDraftOverlay? _draftOverlay;
@@ -127,6 +128,10 @@ public partial class VoidShopOverlay : CanvasLayer
 		_relicBtn.Pressed += BuyRelicDraft;
 		vbox.AddChild(_relicBtn);
 
+		_weaponBtn = new Button { Text = "Forgia Armeria (+16% Danno Arma) — 18 Frammenti", CustomMinimumSize = new Vector2(0f, 38f) };
+		_weaponBtn.Pressed += BuyWeaponUpgrade;
+		vbox.AddChild(_weaponBtn);
+
 		var closeBtn = new Button { Text = "Chiudi [E / ESC]", CustomMinimumSize = new Vector2(180f, 34f), SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
 		closeBtn.Pressed += CloseShop;
 		vbox.AddChild(closeBtn);
@@ -144,6 +149,7 @@ public partial class VoidShopOverlay : CanvasLayer
 		if (_dmgBtn is not null) _dmgBtn.Disabled = shards < 12;
 		if (_spdBtn is not null) _spdBtn.Disabled = shards < 12;
 		if (_relicBtn is not null) _relicBtn.Disabled = shards < 16;
+		if (_weaponBtn is not null) _weaponBtn.Disabled = shards < 18;
 	}
 
 	private void BuyHeal()
@@ -167,6 +173,14 @@ public partial class VoidShopOverlay : CanvasLayer
 		if (RunManager.Instance?.SpendShards(12) != true) return;
 		_stats?.AddModifier(new StatModifier(StatType.MoveSpeed, ModifierOperation.PercentAdd, 0.12f, new StringName("shop_spd")));
 		_stats?.AddModifier(new StatModifier(StatType.DashCooldown, ModifierOperation.PercentAdd, -0.12f, new StringName("shop_dash")));
+		SoundManager.Instance?.PlayRelicPickup();
+		Refresh();
+	}
+
+	private void BuyWeaponUpgrade()
+	{
+		if (RunManager.Instance?.SpendShards(18) != true) return;
+		RunManager.Instance.UpgradeWeapon();
 		SoundManager.Instance?.PlayRelicPickup();
 		Refresh();
 	}

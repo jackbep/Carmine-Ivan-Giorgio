@@ -25,7 +25,9 @@ public partial class LevelGenerator : Node2D
 		VerticalTower,
 		LaserChase,
 		ContinuousRun,
-		BossArena
+		BossArena,
+		CombatArena,
+		Sanctuary
 	}
 
 	private readonly record struct MinimalPalette(
@@ -77,6 +79,8 @@ public partial class LevelGenerator : Node2D
 		public float Right;
 		public float Top;
 		public Vector2 Respawn;
+		public Node2D? Beacon;
+		public bool Activated;
 	}
 
 	private sealed class MovingPlatformData
@@ -204,7 +208,9 @@ public partial class LevelGenerator : Node2D
 		StageMode.DeathRun,
 		StageMode.VerticalTower,
 		StageMode.LaserChase,
-		StageMode.ContinuousRun
+		StageMode.ContinuousRun,
+		StageMode.CombatArena,
+		StageMode.Sanctuary
 	};
 
 	private static readonly StageMode[] TowerExitModes =
@@ -213,17 +219,21 @@ public partial class LevelGenerator : Node2D
 		StageMode.ReverseRun,
 		StageMode.DeathRun,
 		StageMode.LaserChase,
-		StageMode.ContinuousRun
+		StageMode.ContinuousRun,
+		StageMode.CombatArena,
+		StageMode.Sanctuary
 	};
 
 	private static readonly Dictionary<StageMode, float> ModeWeights = new()
 	{
 		{ StageMode.StandardMultiPath, 1.0f },
-		{ StageMode.ReverseRun, 1.0f },
-		{ StageMode.DeathRun, 1.0f },
-		{ StageMode.VerticalTower, 1.0f },
-		{ StageMode.LaserChase, 1.0f },
-		{ StageMode.ContinuousRun, 1.0f }
+		{ StageMode.ReverseRun, 0.9f },
+		{ StageMode.DeathRun, 0.85f },
+		{ StageMode.VerticalTower, 0.95f },
+		{ StageMode.LaserChase, 0.85f },
+		{ StageMode.ContinuousRun, 0.95f },
+		{ StageMode.CombatArena, 1.05f },
+		{ StageMode.Sanctuary, 0.42f }
 	};
 
 	private static readonly Color PortalColorForward = new("#38f2ff");
@@ -399,6 +409,7 @@ public partial class LevelGenerator : Node2D
 
 			public override void _Ready()
 			{
+				ResetModeWeights();
 				ResolveSiblings();
 				ResolvePlayerShape();
 				CreateMinimalBackdropAndHud();
@@ -511,6 +522,7 @@ public partial class LevelGenerator : Node2D
 				}
 
 				UpdateTimerHudIfChanged();
+				UpdateNoHitHudBadge();
 				UpdateCameraJuice(dt);
 				RefreshBackdropIfCameraMoved();
 			}
@@ -591,6 +603,7 @@ public partial class LevelGenerator : Node2D
 				UpdateSpikes(dt);
 				UpdateBoostRings(dt);
 				UpdateCorruptedChaseWall(dt);
+				UpdateCombatArena(dt);
 				UpdateExtraHazards(dt);
 
 				if (CheckCorruptedEndBoundaryTrigger())
@@ -601,6 +614,10 @@ public partial class LevelGenerator : Node2D
 				if (_currentMode == StageMode.VerticalTower)
 				{
 					HandleTowerWrapAndAbyss();
+					if (Player.IsOnFloor())
+					{
+						UpdateCheckpoint();
+					}
 				}
 				else if (_currentMode is StageMode.StandardMultiPath or StageMode.ReverseRun or StageMode.ContinuousRun && Player.IsOnFloor())
 				{
@@ -620,6 +637,7 @@ public partial class LevelGenerator : Node2D
 				_transitioningLevel = false;
 				_inPortalRoom = false;
 				_bossActive = false;
+				_combatArenaActive = false;
 				_chestsSpawnedThisLevel = 0;
 				if (_bossHudRoot is not null)
 				{
@@ -691,6 +709,12 @@ public partial class LevelGenerator : Node2D
 					case StageMode.BossArena:
 						BuildBossArenaStage(ref rng);
 						break;
+					case StageMode.CombatArena:
+						BuildCombatArenaStage(ref rng);
+						break;
+					case StageMode.Sanctuary:
+						BuildSanctuaryStage(ref rng);
+						break;
 					case StageMode.VerticalTower:
 						BuildVerticalTowerStage(ref rng);
 						break;
@@ -703,6 +727,8 @@ public partial class LevelGenerator : Node2D
 						BuildHorizontalMultiPathStage(ref rng, isDeathRun, isReverse);
 						break;
 				}
+
+				SpawnBiomeAmbientParticles();
 
 				ApplyBiomePhysicsToPlayer();
 				SetupExtraHazards(ref rng);
@@ -737,11 +763,13 @@ public partial class LevelGenerator : Node2D
 				{
 					StageMode.LaserChase => DeathRunClearBonus + 2f,
 					StageMode.DeathRun => DeathRunClearBonus,
+					StageMode.CombatArena => ClearBonus + 4f,
 					StageMode.ContinuousRun => ClearBonus + 2f,
+					StageMode.Sanctuary => 0f,
 					_ => ClearBonus
 				};
 
-				if (Vitality is not null && IsInstanceValid(Vitality))
+				if (bonus > 0f && Vitality is not null && IsInstanceValid(Vitality))
 				{
 					Vitality.ModifyVitality(bonus);
 					ShowToast($"+{bonus:0}s COMPLETATO!", _palette.Accent);
@@ -1091,7 +1119,8 @@ public partial class LevelGenerator : Node2D
 							}
 							else
 							{
-								CreateStaticPlatform(platX, upperY, width, _palette.Accent, false);
+								bool oneWayUpper = s > 0 && rng.NextFloat() < 0.45f;
+								CreateStaticPlatform(platX, upperY, width, _palette.Accent, oneWayUpper);
 								PopulatePlatformObstacles(platX, upperY, width, isDeathRun, false, dir, ref rng);
 							}
 
@@ -1196,6 +1225,7 @@ public partial class LevelGenerator : Node2D
 
 			private void BuildVerticalTowerStage(ref Xorshift64 rng)
 			{
+				var checkpoints = new List<Checkpoint>();
 				float halfW = TowerWidth * 0.5f;
 				float wallLimit = halfW - TowerWallMargin;
 				_towerLeftGlobalX = ToGlobal(new Vector2(-halfW, 0f)).X;
@@ -1212,6 +1242,7 @@ public partial class LevelGenerator : Node2D
 				float targetTopY = -TowerHeight;
 				float prevX = 0f;
 				int stepIndex = 0;
+				float nextCheckpointY = -750f;
 
 				while (currentY > targetTopY + 110f)
 				{
@@ -1227,6 +1258,13 @@ public partial class LevelGenerator : Node2D
 					bool isNearSummit = currentY <= targetTopY + 110f;
 					float width = isNearSummit ? rng.Range(320f, 420f) : rng.Range(270f, 410f);
 					float roll = isNearSummit ? 1.0f : rng.NextFloat();
+
+					bool isCheckpointStep = !isNearSummit && currentY <= nextCheckpointY;
+					if (isCheckpointStep)
+					{
+						nextCheckpointY -= 750f;
+						roll = 1.0f;
+					}
 
 					bool isMoving = roll < 0.20f;
 					float travel = isMoving ? rng.Range(55f, 95f) : 0f;
@@ -1262,13 +1300,17 @@ public partial class LevelGenerator : Node2D
 					}
 					else
 					{
-						CreateStaticPlatform(x, currentY, width, _palette.Accent, true);
+						CreateStaticPlatform(x, currentY, width, _palette.Accent, !isCheckpointStep);
+						if (isCheckpointStep)
+						{
+							AddCheckpointFromPlatform(checkpoints, x, currentY, width);
+						}
 
-						if (!isNearSummit && rng.NextFloat() < 0.24f)
+						if (!isNearSummit && !isCheckpointStep && rng.NextFloat() < 0.24f)
 						{
 							SpawnSpringPad(x, currentY - OneWayThickness * 0.5f, TowerSpringJumpSpeed);
 						}
-						else
+						else if (!isCheckpointStep)
 						{
 							TrySpawnTowerHazard(x, currentY, width, ref rng);
 							if (rng.NextFloat() < 0.34f)
@@ -1289,7 +1331,7 @@ public partial class LevelGenerator : Node2D
 				SpawnCorruptedEndBoundary(new Vector2(0f, summitY - 40f), horizontalCeiling: true, reverseLeft: false);
 				DrawTowerGuides(halfW, summitY);
 
-				_checkpoints = Array.Empty<Checkpoint>();
+				_checkpoints = checkpoints.ToArray();
 				_killGlobalY = ToGlobal(new Vector2(0f, 260f)).Y;
 
 				SetupCameraForTower(halfW);
@@ -1842,6 +1884,10 @@ public partial class LevelGenerator : Node2D
 				}
 
 				SpawnPortalRoomMerchant(_portalRoomRoot, new Vector2(-55f, upperTerraceY - 12f));
+				if (_levelNumber % 2 == 1 || _currentMode is StageMode.BossArena or StageMode.CombatArena)
+				{
+					SpawnWeaponPedestal(_portalRoomRoot, new Vector2(-340f, lowerFloorY - 12f), ref rng);
+				}
 
 				_portalRoomSafeSpawnLocal = new Vector2(roomLeftX + 130f, lowerFloorY);
 				Vector2 entrySurfacePoint = _portalRoomRoot.GlobalPosition + _portalRoomSafeSpawnLocal;
@@ -2071,6 +2117,18 @@ public partial class LevelGenerator : Node2D
 				}
 			}
 
+			private static void ResetModeWeights()
+			{
+				ModeWeights[StageMode.StandardMultiPath] = 1.0f;
+				ModeWeights[StageMode.ReverseRun] = 0.9f;
+				ModeWeights[StageMode.DeathRun] = 0.85f;
+				ModeWeights[StageMode.VerticalTower] = 0.95f;
+				ModeWeights[StageMode.LaserChase] = 0.85f;
+				ModeWeights[StageMode.ContinuousRun] = 0.95f;
+				ModeWeights[StageMode.CombatArena] = 1.05f;
+				ModeWeights[StageMode.Sanctuary] = 0.42f;
+			}
+
 			private static void AdjustModeWeightsOnSelection(StageMode selectedMode, float decayMultiplier, float otherBoost)
 			{
 				const float minWeight = 0.20f;
@@ -2125,10 +2183,22 @@ public partial class LevelGenerator : Node2D
 													  "TRATTI LUNGHI • SALTI AMPI",
 													  PortalColorContinuous,
 													  localSurfacePos),
+												  StageMode.CombatArena => new PortalSpec(
+													  StageMode.CombatArena,
+													  "ARENA DI GUERRA",
+													  "ONDATE DI NEMICI • RELIQUIA",
+													  new Color("#ff8c38"),
+													  localSurfacePos),
+												  StageMode.Sanctuary => new PortalSpec(
+													  StageMode.Sanctuary,
+													  "SANTUARIO DEL VUOTO",
+													  "RIPOSO • FONTANA & ARMERIA",
+													  new Color("#4ef29b"),
+													  localSurfacePos),
 												  StageMode.BossArena => new PortalSpec(
 													  StageMode.BossArena,
 													  "BOSS ARENA",
-													  "ARCONTE DEL VUOTO • RELIQUIA EPICA",
+													  "GUARDIANO DEL VUOTO • RELIQUIA EPICA",
 													  PortalColorDeathRun,
 													  localSurfacePos),
 													  _ => new PortalSpec(
@@ -2447,9 +2517,17 @@ public partial class LevelGenerator : Node2D
 					return;
 				}
 
-				if (slotWidth >= 165f && rng.NextFloat() < 0.55f)
+				if (slotWidth >= 165f && rng.NextFloat() < 0.58f)
 				{
 					SpawnEnemyOnPlatform(slotX, surfaceY, slotWidth);
+					if (rng.NextFloat() < 0.35f)
+					{
+						SpawnVoidCrystal(new Vector2(slotX + dir * 48f, surfaceY - 6f));
+					}
+				}
+				else if (rng.NextFloat() < 0.36f)
+				{
+					SpawnVoidCrystal(new Vector2(slotX, surfaceY - 6f));
 				}
 				else if (rng.NextFloat() < 0.58f)
 				{
@@ -2961,13 +3039,73 @@ public partial class LevelGenerator : Node2D
 				float topY = y - PlatformThickness * 0.5f;
 				Vector2 left = ToGlobal(new Vector2(x - width * 0.5f, topY));
 				Vector2 right = ToGlobal(new Vector2(x + width * 0.5f, topY));
+
+				Node2D? beacon = null;
+				if (_container is not null)
+				{
+					int cpIndex = list.Count;
+					beacon = new Node2D { Position = new Vector2(x, topY), ZIndex = 0 };
+					Color accent = _palette.Accent;
+					Color border = _palette.PlatformBorder;
+					beacon.Draw += () =>
+					{
+						bool active = cpIndex < _checkpoints.Length && _checkpoints[cpIndex].Activated;
+						Color col = active ? new Color("#4ef29b") : new Color(accent, 0.45f);
+						beacon.DrawRect(new Rect2(-5f, -34f, 10f, 34f), new Color(0.08f, 0.10f, 0.15f, 0.85f));
+						beacon.DrawRect(new Rect2(-5f, -34f, 10f, 34f), border, false, 1f);
+						beacon.DrawCircle(new Vector2(0f, -38f), active ? 7f : 4.5f, new Color(col, active ? 0.32f : 0.15f));
+						beacon.DrawCircle(new Vector2(0f, -38f), 3.5f, active ? Colors.White : col);
+						beacon.DrawLine(new Vector2(0f, -30f), new Vector2(0f, -4f), col, 2f);
+					};
+					_container.AddChild(beacon);
+				}
+
 				list.Add(new Checkpoint
 				{
 					Left = left.X,
 					Right = right.X,
 					Top = left.Y,
-					Respawn = ToGlobal(new Vector2(x, topY))
+					Respawn = ToGlobal(new Vector2(x, topY)),
+					Beacon = beacon,
+					Activated = false
 				});
+			}
+
+			private void SpawnBiomeAmbientParticles()
+			{
+				if (_container is null || !IsInstanceValid(_container))
+				{
+					return;
+				}
+
+				var ambient = new CpuParticles2D
+				{
+					Position = Vector2.Zero,
+					Amount = 34,
+					Lifetime = 3.8f,
+					Preprocess = 1.8f,
+					EmissionShape = CpuParticles2D.EmissionShapeEnum.Rectangle,
+					EmissionRectExtents = new Vector2(960f, 540f),
+					Direction = _activeTwist == BiomeTwist.Headwind ? new Vector2(-1f, -0.15f) : new Vector2(0.1f, -1f),
+					Spread = 35f,
+					InitialVelocityMin = 12f,
+					InitialVelocityMax = _activeTwist == BiomeTwist.Headwind ? 90f : 36f,
+					Gravity = new Vector2(0f, _activeTwist == BiomeTwist.LowGravity ? -6f : 4f),
+					ScaleAmountMin = 1.4f,
+					ScaleAmountMax = 3.2f,
+					Color = new Color(_palette.Accent, 0.32f),
+					ZIndex = -3
+				};
+				if (_camera is not null && IsInstanceValid(_camera))
+				{
+					// Keep ambient dust anchored relative to stage center or camera
+					_container.AddChild(ambient);
+					ambient.Position = ToLocal(_camera.GetScreenCenterPosition());
+				}
+				else
+				{
+					_container.AddChild(ambient);
+				}
 			}
 
 			// ---- Aggiornamento Fisico Piattaforme e Trappole -------------------------------------------------------
@@ -3742,10 +3880,20 @@ public partial class LevelGenerator : Node2D
 				float footY = Player.GlobalPosition.Y + _bodyOffset.Y + _halfHeight;
 				for (int i = 0; i < _checkpoints.Length; i++)
 				{
-					ref readonly Checkpoint c = ref _checkpoints[i];
-					if (footX >= c.Left && footX <= c.Right && Mathf.Abs(footY - c.Top) < 6f)
+					ref Checkpoint c = ref _checkpoints[i];
+					if (footX >= c.Left && footX <= c.Right && Mathf.Abs(footY - c.Top) < 8f)
 					{
 						_respawn = c.Respawn;
+						if (!c.Activated)
+						{
+							c.Activated = true;
+							if (c.Beacon is not null && IsInstanceValid(c.Beacon))
+							{
+								c.Beacon.QueueRedraw();
+							}
+							SoundManager.Instance?.PlayCheckpoint();
+							EventBus.Instance?.EmitWorldPopup(c.Respawn + new Vector2(0f, -44f), "CHECKPOINT", new Color("#4ef29b"));
+						}
 						return;
 					}
 				}
@@ -3847,6 +3995,7 @@ public partial class LevelGenerator : Node2D
 				_spikes.Clear();
 				_boostRings.Clear();
 				_towerSlots.Clear();
+				_checkpoints = Array.Empty<Checkpoint>();
 				_towerAbyssLine = null;
 				ClearExtraHazards();
 
@@ -3886,7 +4035,9 @@ public partial class LevelGenerator : Node2D
 
 				(string title, string sub) = _currentMode switch
 				{
-					StageMode.BossArena => ($"LV.{_levelNumber:00}  •  BOSS ARENA", "SCONFIGGI L'ARCONTE DEL VUOTO • SPARA CON CLICK SINISTRO"),
+					StageMode.BossArena => ($"LV.{_levelNumber:00}  •  BOSS ARENA", "SCONFIGGI IL GUARDIANO DEL VUOTO • SPARA CON CLICK SINISTRO"),
+					StageMode.CombatArena => ($"LV.{_levelNumber:00}  •  ARENA DI GUERRA", "ELIMINA TUTTE LE ONDATE DI NEMICI • [F] ONDA CRONO"),
+					StageMode.Sanctuary => ($"LV.{_levelNumber:00}  •  SANTUARIO DEL VUOTO", "IL DECADIMENTO È IN PAUSA • POTENZIA ARMA E RELIQUIE"),
 					StageMode.ReverseRun => ($"LV.{_levelNumber:00}  •  PERCORSO INVERSO", "PROCEDI VERSO SINISTRA (DX -> SX) • VENTO CONTRARIO"),
 					StageMode.DeathRun => ($"LV.{_levelNumber:00}  •  DEATH RUN", "TEMPO VELOCE • NESSUN CHECKPOINT (+12s ALLA FINE)"),
 					StageMode.LaserChase => ($"LV.{_levelNumber:00}  •  VOID CHASE", "NON FERMARTI! LA CORRUZIONE TI INSEGUE (+14s ALLA FINE)"),
@@ -3914,6 +4065,8 @@ public partial class LevelGenerator : Node2D
 					string modeName = _currentMode switch
 					{
 						StageMode.BossArena => "BOSS ARENA",
+						StageMode.CombatArena => "ARENA DI GUERRA",
+						StageMode.Sanctuary => "SANTUARIO",
 						StageMode.ReverseRun => "PERCORSO INVERSO (DX -> SX)",
 						StageMode.DeathRun => "DEATH RUN",
 						StageMode.LaserChase => "VOID CHASE",
@@ -3956,7 +4109,15 @@ public partial class LevelGenerator : Node2D
 				if (tenths != _lastDisplayedTenths)
 				{
 					_lastDisplayedTenths = tenths;
-					_hudTimerLabel.Text = $"{_levelElapsed:0.0}s   |   SEED {_currentSeed:X}";
+					if (_currentMode == StageMode.LaserChase && Player is not null && IsInstanceValid(Player) && !_inPortalRoom)
+					{
+						int gap = Mathf.Max(0, Mathf.RoundToInt(ToLocal(Player.GlobalPosition).X - _corruptedChaseX));
+						_hudTimerLabel.Text = $"{_levelElapsed:0.0}s   |   CORRUZIONE: {gap}m";
+					}
+					else
+					{
+						_hudTimerLabel.Text = $"{_levelElapsed:0.0}s   |   SEED {_currentSeed:X}";
+					}
 				}
 			}
 
@@ -4089,6 +4250,7 @@ public partial class LevelGenerator : Node2D
 					GetTree().Paused = false;
 				}
 
+				RunManager.SkipTitleOnNextLoad = true;
 				RunManager.Instance?.StartNewRun();
 				GetTree().ReloadCurrentScene();
 			}

@@ -7,9 +7,24 @@ using Godot;
 
 namespace CarmineGame.Roguelike;
 
+public readonly record struct RelicSummary(
+	string Id,
+	string Title,
+	string Description,
+	string CategoryTag,
+	RelicRarity Rarity,
+	Color AccentColor);
+
+public readonly record struct SynergySummary(
+	string Id,
+	string Title,
+	string RelicA,
+	string RelicB,
+	string BonusDescription);
+
 /// <summary>
-/// Master catalog of 22 stackable roguelike relics spanning stats, weapon mods,
-/// dodge/dash synergies, and high-risk Void Pacts.
+/// Master catalog of 33 stackable roguelike relics and 5 Duo Synergies
+/// spanning stats, weapon mods, dodge/dash synergies, and high-risk Void Pacts.
 /// </summary>
 public static class RelicCatalog
 {
@@ -21,6 +36,14 @@ public static class RelicCatalog
 		RelicRarity Rarity,
 		Color Color,
 		float InstantHeal,
+		params (StatType Stat, ModifierOperation Op, float Value)[] Mods);
+
+	private sealed record SynergyDef(
+		string Id,
+		string Title,
+		string RelicA,
+		string RelicB,
+		string Description,
 		params (StatType Stat, ModifierOperation Op, float Value)[] Mods);
 
 	private static readonly Color ColCommon = new("#38f2ff");
@@ -53,6 +76,16 @@ public static class RelicCatalog
 		new("ghost_reflex", "Riflessi Fantasma", "+10s extra su Schivata Perfetta", "SCHIVATA", RelicRarity.Common, ColCommon, 0f,
 			(StatType.VitalityGainDodge, ModifierOperation.FlatAdd, 10f)),
 
+		new("cryo_rounds", "Proiettili Criogenici", "I colpi rallentano i nemici del 45% per 2.2s", "ARMA", RelicRarity.Common, ColCommon, 0f,
+			(StatType.CryoDuration, ModifierOperation.FlatAdd, 2.2f)),
+
+		new("chrono_magnet", "Singolarita' Magnetica", "+12% Danno e +45% probabilita' Frammenti bonus", "ECONOMIA", RelicRarity.Common, ColCommon, 0f,
+			(StatType.BulletDamage, ModifierOperation.PercentAdd, 0.12f)),
+
+		new("temporal_capacitor", "Condensatore Crono", "-22% Ricarica Onda Crono [F] e +10 Vitalita' Max", "ABILITA'", RelicRarity.Common, ColCommon, 10f,
+			(StatType.AbilityCooldownScale, ModifierOperation.PercentAdd, -0.22f),
+			(StatType.MaxVitality, ModifierOperation.FlatAdd, 10f)),
+
 		// ---- RARE ----
 		new("phase_capacitor", "Condensatore di Fase", "+1 Carica Dash e -20% ricarica Dash", "MOBILITA'", RelicRarity.Rare, ColRare, 0f,
 			(StatType.ExtraDashCharges, ModifierOperation.FlatAdd, 1f),
@@ -78,6 +111,16 @@ public static class RelicCatalog
 
 		new("vampiric_hourglass", "Clessidra Vampirica", "Ogni 4 colpi a segno cura +1.6s Vitalita'", "TEMPO", RelicRarity.Rare, ColRare, 8f),
 
+		new("aftershock_slam", "Onda Sismica", "Atterrare da una discesa rapida scatena un'onda d'urto", "SINERGIA", RelicRarity.Rare, ColRare, 0f),
+
+		new("dash_reload", "Scatto Raffica", "Ogni Dash lancia dardi a ricerca verso i nemici", "SINERGIA", RelicRarity.Rare, ColRare, 0f),
+
+		new("orbital_satellites", "Satelliti Orbitali", "Sfere orbitanti intercettano i proiettili nemici", "DIFESA", RelicRarity.Rare, ColRare, 0f),
+
+		new("momentum_capacitor", "Dinamo Cinetica", "L'alta velocita' aumenta i danni fino a +45%", "SINERGIA", RelicRarity.Rare, ColRare, 0f),
+
+		new("executioner_edge", "Lama del Carnefice", "+45% Danno sui nemici feriti e +1 Frammento per kill", "ARMA", RelicRarity.Rare, ColRare, 0f),
+
 		// ---- EPIC ----
 		new("prism_scatter", "Prisma Divergente", "+2 Proiettili simultanei a ventaglio", "ARMA+", RelicRarity.Epic, ColEpic, 0f,
 			(StatType.ProjectileCount, ModifierOperation.FlatAdd, 2f),
@@ -97,6 +140,11 @@ public static class RelicCatalog
 		new("void_hunger", "Fame del Vuoto", "La Combo moltiplica i danni (fino a +60%)", "SINERGIA+", RelicRarity.Epic, ColEpic, 0f,
 			(StatType.CritChance, ModifierOperation.FlatAdd, 0.10f)),
 
+		new("void_echo_charm", "Amuleto dell'Eco", "+28% probabilita' di sparare un colpo Eco extra", "ARMA+", RelicRarity.Epic, ColEpic, 0f,
+			(StatType.EchoShotChance, ModifierOperation.FlatAdd, 0.28f)),
+
+		new("phoenix_hourglass", "Clessidra della Fenice", "1 volta per run, evita la morte tornando al 50% Vitalita'", "LEGGENDA", RelicRarity.Epic, ColEpic, 0f),
+
 		// ---- CURSED (PATTI DEL VUOTO) ----
 		new("blood_pact", "Patto di Sangue", "+75% Danno e +25% Rateo, ma +28% decadimento", "PATTO", RelicRarity.Cursed, ColCursed, 0f,
 			(StatType.BulletDamage, ModifierOperation.PercentAdd, 0.75f),
@@ -106,8 +154,63 @@ public static class RelicCatalog
 		new("glass_cannon", "Vetro Fragile", "+90% Danno e +1 Dash, ma -25 Vitalita' Max", "PATTO", RelicRarity.Cursed, ColCursed, 0f,
 			(StatType.BulletDamage, ModifierOperation.PercentAdd, 0.90f),
 			(StatType.ExtraDashCharges, ModifierOperation.FlatAdd, 1f),
-			(StatType.MaxVitality, ModifierOperation.FlatAdd, -25f))
+			(StatType.MaxVitality, ModifierOperation.FlatAdd, -25f)),
+
+		new("glass_hyperdrive", "Iperguida Instabile", "+42% Rateo e +20% Velocita', ma +25% Danno subito", "PATTO", RelicRarity.Cursed, ColCursed, 0f,
+			(StatType.FireRate, ModifierOperation.PercentAdd, 0.42f),
+			(StatType.MoveSpeed, ModifierOperation.PercentAdd, 0.20f),
+			(StatType.DamageTakenMultiplier, ModifierOperation.FlatAdd, 0.25f))
 	};
+
+	private static readonly SynergyDef[] AllSynergies =
+	{
+		new("tempesta_plasma", "Tempesta al Plasma", "prism_scatter", "voltaic_arc",
+			"+2 Catene Fulmine extra & +15% Rateo di fuoco",
+			(StatType.ChainLightningCount, ModifierOperation.FlatAdd, 2f),
+			(StatType.FireRate, ModifierOperation.PercentAdd, 0.15f)),
+
+		new("zero_assoluto", "Zero Assoluto", "unstable_warhead", "cryo_rounds",
+			"+32 px Raggio Esplosione & +1.5s Durata Gelo",
+			(StatType.ExplosionRadius, ModifierOperation.FlatAdd, 32f),
+			(StatType.CryoDuration, ModifierOperation.FlatAdd, 1.5f)),
+
+		new("fantasma_crono", "Fantasma Temporale", "temporal_parry", "dash_reload",
+			"-25% Ricarica Dash & +15% Probabilita' Critico",
+			(StatType.DashCooldown, ModifierOperation.PercentAdd, -0.25f),
+			(StatType.CritChance, ModifierOperation.FlatAdd, 0.15f)),
+
+		new("mietitore_vuoto", "Mietitore del Vuoto", "void_hunger", "executioner_edge",
+			"+25% Danno Proiettili & +10% Probabilita' Critico",
+			(StatType.BulletDamage, ModifierOperation.PercentAdd, 0.25f),
+			(StatType.CritChance, ModifierOperation.FlatAdd, 0.10f)),
+
+		new("bastione_orbitale", "Bastione Orbitale", "kinetic_shield", "orbital_satellites",
+			"-18% Danno subito & +20 Vitalita' Massima",
+			(StatType.DamageTakenMultiplier, ModifierOperation.FlatAdd, -0.18f),
+			(StatType.MaxVitality, ModifierOperation.FlatAdd, 20f))
+	};
+
+	public static int TotalRelicCount => AllRelics.Length;
+
+	public static void GetAllSummaries(List<RelicSummary> output)
+	{
+		output.Clear();
+		for (int i = 0; i < AllRelics.Length; i++)
+		{
+			RelicDef d = AllRelics[i];
+			output.Add(new RelicSummary(d.Id, d.Title, d.Description, d.Tag, d.Rarity, d.Color));
+		}
+	}
+
+	public static void GetAllSynergies(List<SynergySummary> output)
+	{
+		output.Clear();
+		for (int i = 0; i < AllSynergies.Length; i++)
+		{
+			SynergyDef s = AllSynergies[i];
+			output.Add(new SynergySummary(s.Id, s.Title, s.RelicA, s.RelicB, s.Description));
+		}
+	}
 
 	public static RelicResource CreateResource(string id)
 	{
@@ -130,6 +233,12 @@ public static class RelicCatalog
 		var pool = new List<int>(AllRelics.Length);
 		for (int i = 0; i < AllRelics.Length; i++)
 		{
+			// Phoenix Hourglass should only appear if not already owned
+			if (AllRelics[i].Id == "phoenix_hourglass" && RunManager.Instance?.HasRelic("phoenix_hourglass") == true)
+			{
+				continue;
+			}
+
 			pool.Add(i);
 		}
 
@@ -182,7 +291,35 @@ public static class RelicCatalog
 
 		RunManager.Instance?.RegisterRelicStack(relic.RelicId);
 		RunManager.Instance?.AcquireItem(relic);
+		EvaluateSynergies(stats);
 		SoundManager.Instance?.PlayRelicPickup();
+	}
+
+	private static void EvaluateSynergies(StatSheet? stats)
+	{
+		if (RunManager.Instance is null)
+		{
+			return;
+		}
+
+		for (int i = 0; i < AllSynergies.Length; i++)
+		{
+			SynergyDef syn = AllSynergies[i];
+			if (RunManager.Instance.HasRelic(syn.RelicA)
+				&& RunManager.Instance.HasRelic(syn.RelicB)
+				&& RunManager.Instance.RegisterSynergy(syn.Id, syn.Title))
+			{
+				if (stats is not null && GodotObject.IsInstanceValid(stats))
+				{
+					var src = new StringName($"synergy_{syn.Id}");
+					for (int m = 0; m < syn.Mods.Length; m++)
+					{
+						(StatType stat, ModifierOperation op, float val) = syn.Mods[m];
+						stats.AddModifier(new StatModifier(stat, op, val, src));
+					}
+				}
+			}
+		}
 	}
 
 	public static string GetRarityLabel(RelicRarity rarity) => rarity switch

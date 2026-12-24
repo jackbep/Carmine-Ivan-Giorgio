@@ -201,6 +201,12 @@ public partial class SoundManager : Node
 	public void PlayExplosion() =>
 		PlayTone(220f, 45f, 0.22f, 0.32f, WaveShape.Noise);
 
+	public void PlayCheckpoint() =>
+		PlayTone(520f, 1040f, 0.16f, 0.22f, WaveShape.Triangle);
+
+	public void PlayChronoBurst() =>
+		PlayTone(920f, 140f, 0.28f, 0.30f, WaveShape.Sine);
+
 	private void PlayTone(float startFreq, float endFreq, float duration, float volume, WaveShape shape)
 	{
 		if (_headless || !SoundEnabled)

@@ -14,12 +14,19 @@ public partial class TestVitality : Node2D
 
 	private ProgressBar? _progressBar;
 	private Label? _percentLabel;
+	private ColorRect? _vignetteTop;
+	private ColorRect? _vignetteBottom;
+	private ColorRect? _vignetteLeft;
+	private ColorRect? _vignetteRight;
+	private StyleBoxFlat? _barFillStyle;
 	private int _lastDisplayedPercent = -1;
+	private float _lowTimePulse;
+	private bool _isLowVitality;
 
 	public override void _EnterTree()
 	{
 		// Run before children's _Ready() so VitalityComponent reads fresh run vitality (100%).
-		RunManager.Instance?.StartNewRun();
+		RunManager.Instance?.StartScheduledOrNewRun();
 	}
 
 	public override void _Ready()
@@ -31,6 +38,31 @@ public partial class TestVitality : Node2D
 		{
 			_progressBar.Step = 0.01;
 			_progressBar.ShowPercentage = false;
+
+			var bgStyle = new StyleBoxFlat
+			{
+				BgColor = new Color(0.05f, 0.07f, 0.11f, 0.86f),
+				BorderColor = new Color("#38f2ff", 0.45f),
+				BorderWidthLeft = 1,
+				BorderWidthTop = 1,
+				BorderWidthRight = 1,
+				BorderWidthBottom = 1,
+				CornerRadiusTopLeft = 4,
+				CornerRadiusTopRight = 4,
+				CornerRadiusBottomRight = 4,
+				CornerRadiusBottomLeft = 4
+			};
+			_barFillStyle = new StyleBoxFlat
+			{
+				BgColor = new Color("#38f2ff"),
+				CornerRadiusTopLeft = 3,
+				CornerRadiusTopRight = 3,
+				CornerRadiusBottomRight = 3,
+				CornerRadiusBottomLeft = 3
+			};
+			_progressBar.AddThemeStyleboxOverride("background", bgStyle);
+			_progressBar.AddThemeStyleboxOverride("fill", _barFillStyle);
+
 			_percentLabel = _progressBar.GetNodeOrNull<Label>(PercentLabelPath);
 			if (_percentLabel is null)
 			{
@@ -45,6 +77,8 @@ public partial class TestVitality : Node2D
 				_progressBar.AddChild(_percentLabel);
 			}
 		}
+
+		CreateLowVitalityVignette();
 
 		if (EventBus.Instance is not null)
 		{
@@ -70,6 +104,47 @@ public partial class TestVitality : Node2D
 		UpdateVitalityDisplay(current, maximum);
 	}
 
+	public override void _Process(double delta)
+	{
+		if (!_isLowVitality)
+		{
+			return;
+		}
+
+		_lowTimePulse += (float)delta * 5.5f;
+		float a = 0.14f + 0.16f * (0.5f + 0.5f * Mathf.Sin(_lowTimePulse));
+		SetVignetteAlpha(a);
+	}
+
+	private void CreateLowVitalityVignette()
+	{
+		var hud = GetNodeOrNull<CanvasLayer>("HUD");
+		if (hud is null)
+		{
+			return;
+		}
+
+		Color col = new(1f, 0.15f, 0.25f, 0f);
+		_vignetteTop = new ColorRect { AnchorRight = 1f, OffsetBottom = 18f, Color = col, MouseFilter = Control.MouseFilterEnum.Ignore };
+		_vignetteBottom = new ColorRect { AnchorTop = 1f, AnchorRight = 1f, AnchorBottom = 1f, OffsetTop = -18f, Color = col, MouseFilter = Control.MouseFilterEnum.Ignore };
+		_vignetteLeft = new ColorRect { AnchorBottom = 1f, OffsetRight = 18f, Color = col, MouseFilter = Control.MouseFilterEnum.Ignore };
+		_vignetteRight = new ColorRect { AnchorLeft = 1f, AnchorRight = 1f, AnchorBottom = 1f, OffsetLeft = -18f, Color = col, MouseFilter = Control.MouseFilterEnum.Ignore };
+
+		hud.AddChild(_vignetteTop);
+		hud.AddChild(_vignetteBottom);
+		hud.AddChild(_vignetteLeft);
+		hud.AddChild(_vignetteRight);
+	}
+
+	private void SetVignetteAlpha(float alpha)
+	{
+		Color c = new(1f, 0.15f, 0.25f, alpha);
+		if (_vignetteTop is not null) _vignetteTop.Color = c;
+		if (_vignetteBottom is not null) _vignetteBottom.Color = c;
+		if (_vignetteLeft is not null) _vignetteLeft.Color = c;
+		if (_vignetteRight is not null) _vignetteRight.Color = c;
+	}
+
 	private void UpdateVitalityDisplay(float current, float maximum)
 	{
 		if (_progressBar is null || !IsInstanceValid(_progressBar))
@@ -79,6 +154,16 @@ public partial class TestVitality : Node2D
 
 		_progressBar.MaxValue = maximum;
 		_progressBar.Value = current;
+
+		bool low = current > 0.0f && current <= 22.0f;
+		if (_isLowVitality != low)
+		{
+			_isLowVitality = low;
+			if (!low)
+			{
+				SetVignetteAlpha(0f);
+			}
+		}
 
 		if (_percentLabel is null || !IsInstanceValid(_percentLabel))
 		{
@@ -93,10 +178,14 @@ public partial class TestVitality : Node2D
 		{
 			_lastDisplayedPercent = displayValue;
 			_percentLabel.Text = $"{displayValue}s / {maxDisplay}s";
-			Color textCol = current <= 20f
-				? new Color("#ff5c7c")
-				: (current >= maximum * 0.85f ? new Color("#4ef29b") : Colors.White);
-			_percentLabel.AddThemeColorOverride("font_color", textCol);
+			Color fillCol = current <= 22f
+				? new Color("#ff3b5c")
+				: (current <= 45f ? new Color("#ffbe3b") : (current >= maximum * 0.85f ? new Color("#4ef29b") : new Color("#38f2ff")));
+			_percentLabel.AddThemeColorOverride("font_color", current <= 22f ? new Color("#ffd6de") : Colors.White);
+			if (_barFillStyle is not null)
+			{
+				_barFillStyle.BgColor = fillCol;
+			}
 		}
 	}
 }

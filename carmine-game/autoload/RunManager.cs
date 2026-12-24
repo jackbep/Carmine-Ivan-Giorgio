@@ -14,6 +14,17 @@ public enum PerspectiveMode
 }
 
 /// <summary>
+/// Player weapon archetypes unlockable and switchable mid-run.
+/// </summary>
+public enum WeaponKind
+{
+	PulseCarbine,
+	ScatterNova,
+	RailLance,
+	VoidGlaive
+}
+
+/// <summary>
 /// Autoload managing persistent run state, perspective transitions, and deterministic RNG streams.
 /// </summary>
 public partial class RunManager : Node
@@ -24,10 +35,20 @@ public partial class RunManager : Node
 
 	/// <summary>Singleton instance registered by the Godot Autoload system.</summary>
 	public static RunManager Instance { get; private set; } = null!;
+	public static bool SkipTitleOnNextLoad { get; set; }
+
+	private bool _hasScheduledRun;
+	private ulong? _scheduledSeed;
+	private WeaponKind _scheduledWeapon = WeaponKind.PulseCarbine;
 
 	private readonly List<Resource> _acquiredItems = new();
 	private readonly Dictionary<string, int> _relicStacks = new(StringComparer.Ordinal);
+	private readonly List<WeaponKind> _unlockedWeapons = new() { WeaponKind.PulseCarbine };
+	private readonly HashSet<string> _activeSynergies = new(StringComparer.Ordinal);
 	private float _comboTimer;
+
+	public event Action<WeaponKind>? OnWeaponChanged;
+	public event Action<string, string>? OnSynergyAwakened;
 
 	public PerspectiveMode CurrentPerspective { get; private set; } = PerspectiveMode.SideScroller;
 	public ulong MasterSeed { get; private set; }
@@ -39,6 +60,11 @@ public partial class RunManager : Node
 	public float MaxVitality { get; set; } = DefaultMaxVitality;
 	public IReadOnlyList<Resource> AcquiredItems => _acquiredItems;
 	public IReadOnlyDictionary<string, int> RelicStacks => _relicStacks;
+	public IReadOnlyList<WeaponKind> UnlockedWeapons => _unlockedWeapons;
+	public IReadOnlyCollection<string> ActiveSynergies => _activeSynergies;
+	public WeaponKind ActiveWeapon { get; private set; } = WeaponKind.PulseCarbine;
+	public int WeaponUpgradeLevel { get; private set; }
+	public bool PhoenixUsed { get; set; }
 	public int EnemiesKilledCount { get; private set; }
 	public int RoomsClearedCount { get; private set; }
 	public int ChronoShards { get; private set; }
@@ -90,6 +116,8 @@ public partial class RunManager : Node
 
 		if (Instance == this)
 		{
+			OnWeaponChanged = null;
+			OnSynergyAwakened = null;
 			Instance = null!;
 		}
 	}
@@ -108,10 +136,30 @@ public partial class RunManager : Node
 			ComboCount = 0;
 			EventBus.Instance?.EmitComboChanged(0, 0f);
 		}
-		else
+	}
+
+	public void ScheduleNextRun(ulong? customSeed, WeaponKind starterWeapon)
+	{
+		_hasScheduledRun = true;
+		_scheduledSeed = customSeed;
+		_scheduledWeapon = starterWeapon;
+	}
+
+	public void StartScheduledOrNewRun()
+	{
+		if (_hasScheduledRun)
 		{
-			EventBus.Instance?.EmitComboChanged(ComboCount, ComboNormalized);
+			_hasScheduledRun = false;
+			ulong? seed = _scheduledSeed;
+			WeaponKind wep = _scheduledWeapon;
+			_scheduledSeed = null;
+			_scheduledWeapon = WeaponKind.PulseCarbine;
+			StartNewRun(seed);
+			UnlockOrSelectWeapon(wep);
+			return;
 		}
+
+		StartNewRun();
 	}
 
 	/// <summary>
@@ -129,6 +177,12 @@ public partial class RunManager : Node
 		CurrentVitality = MaxVitality;
 		_acquiredItems.Clear();
 		_relicStacks.Clear();
+		_unlockedWeapons.Clear();
+		_unlockedWeapons.Add(WeaponKind.PulseCarbine);
+		_activeSynergies.Clear();
+		ActiveWeapon = WeaponKind.PulseCarbine;
+		WeaponUpgradeLevel = 0;
+		PhoenixUsed = false;
 		EnemiesKilledCount = 0;
 		RoomsClearedCount = 0;
 		BossesDefeatedCount = 0;
@@ -193,6 +247,61 @@ public partial class RunManager : Node
 
 	public int GetRelicStacks(string relicId) => _relicStacks.GetValueOrDefault(relicId, 0);
 	public bool HasRelic(string relicId) => GetRelicStacks(relicId) > 0;
+	public bool HasSynergy(string synergyId) => _activeSynergies.Contains(synergyId);
+
+	public bool RegisterSynergy(string synergyId, string title)
+	{
+		if (!_activeSynergies.Add(synergyId))
+		{
+			return false;
+		}
+
+		OnSynergyAwakened?.Invoke(synergyId, title);
+		return true;
+	}
+
+	public bool UnlockOrSelectWeapon(WeaponKind weapon)
+	{
+		bool added = false;
+		if (!_unlockedWeapons.Contains(weapon))
+		{
+			_unlockedWeapons.Add(weapon);
+			added = true;
+		}
+
+		ActiveWeapon = weapon;
+		OnWeaponChanged?.Invoke(weapon);
+		return added;
+	}
+
+	public void CycleWeapon(int step = 1)
+	{
+		if (_unlockedWeapons.Count <= 1)
+		{
+			return;
+		}
+
+		int idx = _unlockedWeapons.IndexOf(ActiveWeapon);
+		int next = (idx + step % _unlockedWeapons.Count + _unlockedWeapons.Count) % _unlockedWeapons.Count;
+		ActiveWeapon = _unlockedWeapons[next];
+		OnWeaponChanged?.Invoke(ActiveWeapon);
+	}
+
+	public void UpgradeWeapon()
+	{
+		WeaponUpgradeLevel++;
+		OnWeaponChanged?.Invoke(ActiveWeapon);
+	}
+
+	public float WeaponDamageBonusMultiplier => 1.0f + WeaponUpgradeLevel * 0.16f;
+
+	public static string GetWeaponDisplayName(WeaponKind kind) => kind switch
+	{
+		WeaponKind.ScatterNova => "FUCILE NOVA",
+		WeaponKind.RailLance => "LANCIA A RAGGI",
+		WeaponKind.VoidGlaive => "DISCO DEL VUOTO",
+		_ => "IMPULSO CINETICO"
+	};
 
 	public void AddShards(int amount)
 	{

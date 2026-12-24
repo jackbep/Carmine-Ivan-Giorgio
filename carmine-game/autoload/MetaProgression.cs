@@ -12,7 +12,9 @@ public enum MetaUpgradeId
 	ArsenalPower,
 	ThrusterSpeed,
 	StartingShards,
-	MagnetRange
+	MagnetRange,
+	CriticalEdge,
+	ChronoCooldown
 }
 
 public readonly record struct MetaUpgradeDefinition(
@@ -40,7 +42,9 @@ public partial class MetaProgression : Node
 		new(MetaUpgradeId.ArsenalPower, "Arsenale del Vuoto", "+10% Danno proiettili per rango", 5, 20, 14),
 		new(MetaUpgradeId.ThrusterSpeed, "Propulsori Base", "+5% Velocita' di movimento per rango", 4, 18, 14),
 		new(MetaUpgradeId.StartingShards, "Borsa di Frammenti", "+12 Frammenti iniziali per rango", 4, 15, 12),
-		new(MetaUpgradeId.MagnetRange, "Campo Magnetico", "+35 px raggio raccolta frammenti", 3, 14, 12)
+		new(MetaUpgradeId.MagnetRange, "Campo Magnetico", "+35 px raggio raccolta frammenti", 3, 14, 12),
+		new(MetaUpgradeId.CriticalEdge, "Istinto Letale", "+4% Probabilita' Critico base per rango", 4, 24, 18),
+		new(MetaUpgradeId.ChronoCooldown, "Risonanza Crono", "-7% Ricarica Dash & Onda Crono per rango", 4, 22, 16)
 	};
 
 	public static MetaProgression Instance { get; private set; } = null!;
@@ -176,6 +180,19 @@ public partial class MetaProgression : Node
 		if (spdRank > 0)
 		{
 			target.Add(new StatModifier(StatType.MoveSpeed, ModifierOperation.PercentAdd, spdRank * 0.05f, new StringName("meta_spd")));
+		}
+
+		int critRank = GetRank(MetaUpgradeId.CriticalEdge);
+		if (critRank > 0)
+		{
+			target.Add(new StatModifier(StatType.CritChance, ModifierOperation.FlatAdd, critRank * 0.04f, new StringName("meta_crit")));
+		}
+
+		int cdRank = GetRank(MetaUpgradeId.ChronoCooldown);
+		if (cdRank > 0)
+		{
+			target.Add(new StatModifier(StatType.DashCooldown, ModifierOperation.PercentAdd, -cdRank * 0.07f, new StringName("meta_dash_cd")));
+			target.Add(new StatModifier(StatType.AbilityCooldownScale, ModifierOperation.PercentAdd, -cdRank * 0.07f, new StringName("meta_abi_cd")));
 		}
 	}
 

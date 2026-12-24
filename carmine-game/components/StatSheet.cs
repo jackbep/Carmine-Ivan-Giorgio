@@ -162,6 +162,34 @@ public partial class StatSheet : Node
 	}
 
 	[Export]
+	public float BaseDamageTakenMultiplier
+	{
+		get => _baseStats[(int)StatType.DamageTakenMultiplier];
+		set => SetBaseStat(StatType.DamageTakenMultiplier, value);
+	}
+
+	[Export]
+	public float BaseEchoShotChance
+	{
+		get => _baseStats[(int)StatType.EchoShotChance];
+		set => SetBaseStat(StatType.EchoShotChance, value);
+	}
+
+	[Export]
+	public float BaseCryoDuration
+	{
+		get => _baseStats[(int)StatType.CryoDuration];
+		set => SetBaseStat(StatType.CryoDuration, value);
+	}
+
+	[Export]
+	public float BaseAbilityCooldownScale
+	{
+		get => _baseStats[(int)StatType.AbilityCooldownScale];
+		set => SetBaseStat(StatType.AbilityCooldownScale, value);
+	}
+
+	[Export]
 	public Godot.Collections.Array<StatModifier> InitialModifiers { get; set; } = new();
 
 	public override void _Ready()
@@ -378,6 +406,10 @@ public partial class StatSheet : Node
 		stats[(int)StatType.ExtraDashCharges] = 0.0f;
 		stats[(int)StatType.ExplosionRadius] = 0.0f;
 		stats[(int)StatType.ChainLightningCount] = 0.0f;
+		stats[(int)StatType.DamageTakenMultiplier] = 1.0f;
+		stats[(int)StatType.EchoShotChance] = 0.0f;
+		stats[(int)StatType.CryoDuration] = 0.0f;
+		stats[(int)StatType.AbilityCooldownScale] = 1.0f;
 		return stats;
 	}
 }

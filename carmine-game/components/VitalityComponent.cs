@@ -162,6 +162,23 @@ public partial class VitalityComponent : Node
 
 		if (previous > 0.0f && CurrentVitality <= 0.0f)
 		{
+			if (IsPlayer && RunManager.Instance is not null && RunManager.Instance.HasRelic("phoenix_hourglass") && !RunManager.Instance.PhoenixUsed)
+			{
+				RunManager.Instance.PhoenixUsed = true;
+				CurrentVitality = maxVitality * 0.50f;
+				RunManager.Instance.CurrentVitality = CurrentVitality;
+				StartInvulnerability(2.4f);
+				SoundManager.Instance?.PlayExplosion();
+				SoundManager.Instance?.PlayRelicPickup();
+				if (GetParent() is Node2D pNode)
+				{
+					EventBus.Instance?.EmitWorldPopup(pNode.GlobalPosition + new Vector2(0f, -38f), "RINASCITA DELLA FENICE!", new Color("#ffbe3b"));
+				}
+
+				EmitSync(maxVitality);
+				return;
+			}
+
 			OnVitalityDepleted?.Invoke();
 			if (IsPlayer)
 			{
@@ -180,12 +197,17 @@ public partial class VitalityComponent : Node
 			return;
 		}
 
+		float dmgMult = StatSheet is not null && IsInstanceValid(StatSheet)
+			? Mathf.Clamp(StatSheet.GetStat(StatType.DamageTakenMultiplier), 0.25f, 3.0f)
+			: 1.0f;
+		float finalAmount = amount * dmgMult;
+
 		NoHitTimer = 0.0f;
-		ModifyVitality(-amount);
+		ModifyVitality(-finalAmount);
 
 		if (IsPlayer)
 		{
-			EventBus.Instance?.EmitPlayerDamaged(amount, source);
+			EventBus.Instance?.EmitPlayerDamaged(finalAmount, source);
 		}
 	}
 

@@ -11,7 +11,10 @@ public enum EnemyArchetype
 	PatrolShooter,
 	HoverFlier,
 	Rusher,
-	EliteWarden
+	EliteWarden,
+	SniperTurret,
+	VoidBomber,
+	Summoner
 }
 
 /// <summary>
@@ -30,8 +33,17 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 	private static readonly Color FlierAccent = new("#b88cff");
 	private static readonly Color RusherAccent = new("#ff8c38");
 	private static readonly Color EliteAccent = new("#ffbe3b");
+	private static readonly Color SniperAccent = new("#ff2e93");
+	private static readonly Color BomberAccent = new("#ff5e1a");
+	private static readonly Color SummonerAccent = new("#64dfdf");
+	private static readonly Color SlowTint = new("#7ce8ff");
+	private static readonly StringName GroupEnemies = new("enemies");
+	private static readonly StringName GroupPlayer = new("player");
+	private static readonly NodePath VitalityPath = new("VitalityComponent");
 
 	private EnemyArchetype _archetype = EnemyArchetype.PatrolShooter;
+	private float _lastDrawnMoveDir;
+	private bool _needsRedraw = true;
 	private float _maxHp = 32f;
 	private float _hp = 32f;
 	private float _patrolMinX;
@@ -44,6 +56,8 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 	private float _telegraphTimer;
 	private float _rushTimer;
 	private float _flashTimer;
+	private float _slowTimer;
+	private float _slowFactor = 1.0f;
 	private float _time;
 	private float _baseHoverY;
 	private bool _dead;
@@ -59,6 +73,7 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 	public Node2D EnemyNode => this;
 	public bool IsAlive => !_dead;
 	public float ContactDamage { get; private set; } = 6f;
+	public float HealthRatio => _maxHp > 0f ? Mathf.Clamp(_hp / _maxHp, 0f, 1f) : 0f;
 	public Action<Vector2, int>? OnDroppedShards { get; set; }
 
 	public void Configure(
@@ -99,6 +114,24 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 				_attackCooldown = 1.75f;
 				ContactDamage = 10f;
 				break;
+			case EnemyArchetype.SniperTurret:
+				_maxHp = 30f * hpMult;
+				_moveSpeed = 0f;
+				_attackCooldown = 2.6f;
+				ContactDamage = 5f;
+				break;
+			case EnemyArchetype.VoidBomber:
+				_maxHp = 26f * hpMult;
+				_moveSpeed = 128f;
+				_attackCooldown = 2.4f;
+				ContactDamage = 10f;
+				break;
+			case EnemyArchetype.Summoner:
+				_maxHp = 48f * hpMult;
+				_moveSpeed = 62f;
+				_attackCooldown = 2.7f;
+				ContactDamage = 6f;
+				break;
 		}
 
 		_hp = _maxHp;
@@ -114,7 +147,7 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 
 	public override void _Ready()
 	{
-		AddToGroup("enemies");
+		AddToGroup(GroupEnemies);
 		CollisionLayer = EnemyBodyLayer;
 		CollisionMask = WorldLayer;
 		_baseHoverY = Position.Y;
@@ -181,20 +214,32 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 		if (_flashTimer > 0f)
 		{
 			_flashTimer = MathF.Max(0f, _flashTimer - dt);
+			_needsRedraw = true;
+		}
+
+		if (_slowTimer > 0f)
+		{
+			_slowTimer = MathF.Max(0f, _slowTimer - dt);
+			if (_slowTimer <= 0f)
+			{
+				_slowFactor = 1.0f;
+				_needsRedraw = true;
+			}
 		}
 
 		if (_target is null || !IsInstanceValid(_target))
 		{
-			_target = GetTree()?.GetFirstNodeInGroup("player") as CharacterBody2D;
+			_target = GetTree()?.GetFirstNodeInGroup(GroupPlayer) as CharacterBody2D;
 		}
 
-		if (_archetype == EnemyArchetype.HoverFlier)
+		float aiDt = dt * _slowFactor;
+		if (_archetype is EnemyArchetype.HoverFlier or EnemyArchetype.VoidBomber or EnemyArchetype.Summoner)
 		{
-			ProcessHoverFlier(dt);
+			ProcessHoverFlier(aiDt);
 		}
 		else
 		{
-			ProcessGroundEnemy(dt);
+			ProcessGroundEnemy(aiDt);
 		}
 
 		if (_playerInContact && _target is CharacterBody2d player)
@@ -205,7 +250,7 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 			}
 			else
 			{
-				VitalityComponent? vit = player.GetNodeOrNull<VitalityComponent>("VitalityComponent");
+				VitalityComponent? vit = player.GetNodeOrNull<VitalityComponent>(VitalityPath);
 				if (vit is not null && !vit.IsInvulnerable)
 				{
 					if (player.TryConsumeKineticShield())
@@ -222,13 +267,38 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 			}
 		}
 
-		QueueRedraw();
+		if (_needsRedraw || _telegraphTimer > 0f || _archetype == EnemyArchetype.EliteWarden || !Mathf.IsEqualApprox(_lastDrawnMoveDir, _moveDir))
+		{
+			_needsRedraw = false;
+			_lastDrawnMoveDir = _moveDir;
+			QueueRedraw();
+		}
 	}
 
 	private void ProcessHoverFlier(float dt)
 	{
 		Vector2 vel = Velocity;
 		float desiredX = _moveDir * _moveSpeed;
+		if (_archetype == EnemyArchetype.VoidBomber && _target is not null && IsInstanceValid(_target))
+		{
+			Vector2 toTarget = _target.GlobalPosition + new Vector2(0f, -14f) - GlobalPosition;
+			float distSq = toTarget.LengthSquared();
+			if (distSq < 420f * 420f && distSq > 9f)
+			{
+				Vector2 dir = toTarget.Normalized();
+				vel = vel.Lerp(dir * _moveSpeed, Mathf.Clamp(dt * 3.5f, 0f, 1f));
+				_moveDir = dir.X >= 0f ? 1f : -1f;
+				Velocity = vel;
+				MoveAndSlide();
+				if (distSq < 54f * 54f)
+				{
+					FireRadialBurst(6, 240f);
+					Die(0f);
+				}
+				return;
+			}
+		}
+
 		if (_hasPatrolBounds)
 		{
 			if (GlobalPosition.X <= _patrolMinX) _moveDir = 1f;
@@ -242,7 +312,7 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 		Velocity = vel;
 		MoveAndSlide();
 
-		UpdateRangedAttack(dt, burstCount: 2);
+		UpdateRangedAttack(dt, burstCount: _archetype == EnemyArchetype.Summoner ? 1 : 2);
 	}
 
 	private void ProcessGroundEnemy(float dt)
@@ -276,6 +346,10 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 				{
 					FireFanShots(3, 0.24f);
 				}
+				else if (_archetype == EnemyArchetype.SniperTurret)
+				{
+					FireFanShots(1, 0f, speedOverride: 620f, dmgOverride: 10f);
+				}
 				else
 				{
 					FireFanShots(1, 0f);
@@ -299,14 +373,14 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 			if (_target is not null && IsInstanceValid(_target))
 			{
 				float distSq = _target.GlobalPosition.DistanceSquaredTo(GlobalPosition);
-				float maxRange = _archetype == EnemyArchetype.Rusher ? 340f : 480f;
+				float maxRange = _archetype == EnemyArchetype.Rusher ? 340f : (_archetype == EnemyArchetype.SniperTurret ? 640f : 480f);
 				if (distSq <= maxRange * maxRange)
 				{
 					_attackTimer -= dt;
 					if (_attackTimer <= 0f)
 					{
 						_attackTimer = _attackCooldown;
-						_telegraphTimer = _archetype == EnemyArchetype.Rusher ? 0.38f : 0.42f;
+						_telegraphTimer = _archetype == EnemyArchetype.Rusher ? 0.38f : (_archetype == EnemyArchetype.SniperTurret ? 0.68f : 0.42f);
 						Vector2 aimOrigin = GlobalPosition;
 						Vector2 targetCenter = _target.GlobalPosition + new Vector2(0f, -12f);
 						_lockedAimDir = (targetCenter - aimOrigin).Normalized();
@@ -337,7 +411,14 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 			_telegraphTimer -= dt;
 			if (_telegraphTimer <= 0f)
 			{
-				FireFanShots(burstCount, 0.18f);
+				if (_archetype == EnemyArchetype.Summoner)
+				{
+					FireHomingOrb();
+				}
+				else
+				{
+					FireFanShots(burstCount, 0.18f);
+				}
 			}
 
 			return;
@@ -355,7 +436,7 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 		}
 	}
 
-	private void FireFanShots(int count, float spreadAngle)
+	private void FireFanShots(int count, float spreadAngle, float speedOverride = -1f, float dmgOverride = -1f)
 	{
 		Node parent = _projectileContainer is not null && IsInstanceValid(_projectileContainer)
 			? _projectileContainer
@@ -363,8 +444,8 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 
 		float baseAngle = _lockedAimDir.Angle();
 		float start = -spreadAngle * (count - 1) * 0.5f;
-		float speed = _archetype == EnemyArchetype.EliteWarden ? 350f : 300f;
-		float dmg = _archetype == EnemyArchetype.EliteWarden ? 9f : 6f;
+		float speed = speedOverride > 0f ? speedOverride : (_archetype == EnemyArchetype.EliteWarden ? 350f : 300f);
+		float dmg = dmgOverride > 0f ? dmgOverride : (_archetype == EnemyArchetype.EliteWarden ? 9f : 6f);
 		Color col = GetAccentColor();
 
 		for (int i = 0; i < count; i++)
@@ -377,10 +458,58 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 				dmg,
 				isPlayerProjectile: false,
 				color: col,
-				radius: 5f,
+				radius: _archetype == EnemyArchetype.SniperTurret ? 4.5f : 5f,
 				lifetime: 3.0f);
 			parent.AddChild(proj);
 		}
+	}
+
+	private void FireHomingOrb()
+	{
+		Node parent = _projectileContainer is not null && IsInstanceValid(_projectileContainer)
+			? _projectileContainer
+			: GetParent() ?? (Node)this;
+
+		Vector2 dir = _lockedAimDir.LengthSquared() > 0.01f ? _lockedAimDir : Vector2.Left;
+		var proj = new Projectile();
+		proj.Setup(
+			GlobalPosition + dir * 16f,
+			dir * 220f,
+			7f,
+			isPlayerProjectile: false,
+			color: SummonerAccent,
+			radius: 6f,
+			lifetime: 3.2f,
+			homingStrength: 2.2f,
+			homingTarget: _target);
+		parent.AddChild(proj);
+	}
+
+	private void FireRadialBurst(int count, float speed)
+	{
+		Node parent = _projectileContainer is not null && IsInstanceValid(_projectileContainer)
+			? _projectileContainer
+			: GetParent() ?? (Node)this;
+
+		for (int i = 0; i < count; i++)
+		{
+			Vector2 dir = Vector2.FromAngle(i * (Mathf.Tau / count));
+			var proj = new Projectile();
+			proj.Setup(GlobalPosition + dir * 14f, dir * speed, 7f, false, BomberAccent, 5.5f, 2.2f);
+			parent.AddChild(proj);
+		}
+	}
+
+	public void ApplySlow(float factor, float duration)
+	{
+		if (_dead)
+		{
+			return;
+		}
+
+		_slowFactor = Mathf.Min(_slowFactor, Mathf.Clamp(factor, 0.25f, 1.0f));
+		_slowTimer = Mathf.Max(_slowTimer, duration);
+		_needsRedraw = true;
 	}
 
 	public void TakeDamage(float amount, bool isCrit, Vector2 knockback)
@@ -392,6 +521,7 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 
 		_hp -= amount;
 		_flashTimer = 0.10f;
+		_needsRedraw = true;
 		Velocity += knockback * (_archetype == EnemyArchetype.EliteWarden ? 0.35f : 0.75f);
 		EventBus.Instance?.EmitDamageDealt(GlobalPosition + new Vector2(0f, -20f), amount, isCrit);
 
@@ -412,8 +542,21 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 		SoundManager.Instance?.PlayEnemyKill();
 		EventBus.Instance?.EmitEnemyKilled(this, GlobalPosition, overkillDamage);
 
-		int shardDrop = _archetype == EnemyArchetype.EliteWarden ? 5 : (_archetype == EnemyArchetype.Rusher ? 2 : 1);
+		int shardDrop = _archetype == EnemyArchetype.EliteWarden ? 5 : (_archetype is EnemyArchetype.Rusher or EnemyArchetype.Summoner ? 2 : 1);
+		if (RunManager.Instance is not null && RunManager.Instance.HasRelic("executioner_edge"))
+		{
+			shardDrop += 1;
+		}
+		if (RunManager.Instance is not null && RunManager.Instance.HasRelic("chrono_magnet") && GD.Randf() < 0.45f)
+		{
+			shardDrop += 1;
+		}
 		OnDroppedShards?.Invoke(GlobalPosition, shardDrop);
+
+		if (_archetype == EnemyArchetype.VoidBomber)
+		{
+			FireRadialBurst(6, 220f);
+		}
 
 		Node? parent = GetParent();
 		if (parent is not null && IsInstanceValid(parent))
@@ -463,19 +606,39 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 		EnemyArchetype.HoverFlier => FlierAccent,
 		EnemyArchetype.Rusher => RusherAccent,
 		EnemyArchetype.EliteWarden => EliteAccent,
+		EnemyArchetype.SniperTurret => SniperAccent,
+		EnemyArchetype.VoidBomber => BomberAccent,
+		EnemyArchetype.Summoner => SummonerAccent,
 		_ => ShooterAccent
 	};
 
 	public override void _Draw()
 	{
-		Color accent = _flashTimer > 0f ? Colors.White : GetAccentColor();
+		Color baseAccent = _slowTimer > 0f ? SlowTint : GetAccentColor();
+		Color accent = _flashTimer > 0f ? Colors.White : baseAccent;
 		Color fill = _flashTimer > 0f ? Colors.White : BodyFill;
 
-		if (_archetype == EnemyArchetype.HoverFlier)
+		if (_archetype is EnemyArchetype.HoverFlier or EnemyArchetype.VoidBomber or EnemyArchetype.Summoner)
 		{
-			DrawCircle(Vector2.Zero, 12f, fill);
-			DrawArc(Vector2.Zero, 12f, 0f, Mathf.Tau, 18, accent, 2f);
+			float r = _archetype == EnemyArchetype.Summoner ? 14f : 12f;
+			DrawCircle(Vector2.Zero, r, fill);
+			DrawArc(Vector2.Zero, r, 0f, Mathf.Tau, 18, accent, 2f);
+			if (_archetype == EnemyArchetype.VoidBomber)
+			{
+				DrawArc(Vector2.Zero, r + 4f + Mathf.Sin(_time * 10f) * 2f, 0f, Mathf.Tau, 12, new Color(accent, 0.55f), 1.5f);
+			}
+			else if (_archetype == EnemyArchetype.Summoner)
+			{
+				DrawArc(Vector2.Zero, r + 6f, _time * 2f, _time * 2f + Mathf.Pi * 1.1f, 14, accent, 1.8f);
+			}
 			DrawCircle(new Vector2(_moveDir * 4f, 0f), 3.5f, accent);
+		}
+		else if (_archetype == EnemyArchetype.SniperTurret)
+		{
+			DrawRect(new Rect2(-12f, -12f, 24f, 24f), fill);
+			DrawRect(new Rect2(-12f, -12f, 24f, 24f), accent, false, 2f);
+			DrawLine(Vector2.Zero, _lockedAimDir * 16f, accent, 3f);
+			DrawCircle(Vector2.Zero, 4f, accent);
 		}
 		else if (_archetype == EnemyArchetype.EliteWarden)
 		{
@@ -497,6 +660,10 @@ public partial class EnemyBase : CharacterBody2D, IDamageableEnemy
 			if (_archetype == EnemyArchetype.Rusher)
 			{
 				DrawLine(Vector2.Zero, new Vector2(_moveDir * 95f, 0f), new Color(accent, 0.65f), 2f);
+			}
+			else if (_archetype == EnemyArchetype.SniperTurret)
+			{
+				DrawLine(Vector2.Zero, _lockedAimDir * 420f, new Color(accent, 0.75f), 1.8f);
 			}
 			else
 			{

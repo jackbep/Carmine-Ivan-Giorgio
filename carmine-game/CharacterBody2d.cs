@@ -59,6 +59,14 @@ public partial class CharacterBody2d : CharacterBody2D
 	[Export] public float FastFallMaxSpeed = 1450.0f;
 	[Export] public float CoyoteTime = 0.10f;
 	[Export] public float JumpBufferTime = 0.12f;
+	[Export] public float ApexHangThreshold = 95.0f;
+	[Export] public float ApexGravityMultiplier = 0.55f;
+
+	[ExportCategory("Wall Slide e Wall Jump")]
+	[Export] public bool EnableWallSlide = true;
+	[Export] public float WallSlideMaxSpeed = 145.0f;
+	[Export] public Vector2 WallJumpVelocity = new(540.0f, -560.0f);
+	[Export] public float WallCoyoteTime = 0.14f;
 
 	[ExportCategory("Dash ed Effetti")]
 	[Export] public float DashSpeed = 820.0f;
@@ -112,6 +120,7 @@ public partial class CharacterBody2d : CharacterBody2D
 	private static readonly StringName ActionCrouch = new("crouch");
 	private static readonly StringName ActionJump = new("jump");
 	private static readonly StringName ActionDash = new("dash");
+	private static readonly StringName ActionSprint = new("sprint");
 
 	private static readonly NodePath VitalityComponentPath = new("VitalityComponent");
 	private static readonly NodePath StatSheetPath = new("StatSheet");
@@ -143,11 +152,13 @@ public partial class CharacterBody2d : CharacterBody2D
 	private Label? _speedCounterLabel;
 	private Label? _orbBarLabel;
 	private Label? _dashPipsLabel;
+	private Label? _abilityHudLabel;
 	private ColorRect? _orbBarFill;
 	private int _lastDisplayedSpeed = -1;
 	private float _lastDisplayedOrbRatio = -1f;
 	private int _lastDisplayedDashCharges = -1;
 	private int _lastDisplayedMaxDashCharges = -1;
+	private int _lastDisplayedBurstState = -2;
 	private float _perfectDodgeCooldown;
 	private ulong _lastDodgedSourceId;
 	private float _kineticShieldTimer;
@@ -211,8 +222,19 @@ public partial class CharacterBody2d : CharacterBody2D
 	private float _externalGravityMultiplier = 1.0f;
 	private float _externalWindX;
 
+	private bool _isWallSliding;
+	private float _wallCoyoteTimer;
+	private float _lastWallNormalX;
+	private float _wallJumpLockTimer;
+	private float _wallDustTimer;
+	private float _dropThroughTimer;
+	private float _dashJumpWindowTimer;
+	private bool _wasFastFalling;
+
 	public bool IsCrouching => _isCrouching;
+	public bool IsWallSliding => _isWallSliding;
 	public bool IsGrabbingLedge => _isGrabbingLedge || _isClimbingLedge;
+	public PlayerWeapon? Weapon => _weapon;
 	public bool IsDashing => _dashTimer > 0f || _isOverdriveDashing;
 	public bool IsInvulnerable => _dashTimer > 0f || _isOverdriveDashing || _postDashGraceTimer > 0f;
 	public bool IsDead => _isDead;
@@ -506,6 +528,12 @@ public partial class CharacterBody2d : CharacterBody2D
 		_speedBoostTimer = 0.0f;
 		_externalGravityMultiplier = 1.0f;
 		_externalWindX = 0.0f;
+		_isWallSliding = false;
+		_wallCoyoteTimer = 0.0f;
+		_wallJumpLockTimer = 0.0f;
+		_dropThroughTimer = 0.0f;
+		_dashJumpWindowTimer = 0.0f;
+		_wasFastFalling = false;
 	}
 
 	public override void _PhysicsProcess(double delta)
@@ -539,6 +567,28 @@ public partial class CharacterBody2d : CharacterBody2D
 		{
 			_ledgeRegrabTimer = Mathf.Max(0f, _ledgeRegrabTimer - dt);
 		}
+
+		if (_wallCoyoteTimer > 0f)
+		{
+			_wallCoyoteTimer = Mathf.Max(0f, _wallCoyoteTimer - dt);
+		}
+
+		if (_wallJumpLockTimer > 0f)
+		{
+			_wallJumpLockTimer = Mathf.Max(0f, _wallJumpLockTimer - dt);
+		}
+
+		if (_dropThroughTimer > 0f)
+		{
+			_dropThroughTimer = Mathf.Max(0f, _dropThroughTimer - dt);
+		}
+
+		if (_dashJumpWindowTimer > 0f)
+		{
+			_dashJumpWindowTimer = Mathf.Max(0f, _dashJumpWindowTimer - dt);
+		}
+
+		_isWallSliding = false;
 
 		if (_postDashGraceTimer > 0f)
 		{
@@ -578,10 +628,24 @@ public partial class CharacterBody2d : CharacterBody2D
 			_squashStretch = _isCrouching
 			? new Vector2(1.08f, crouchBaseY * 0.94f)
 			: new Vector2(1.22f, 0.80f);
+			SpawnLandingDust(_lastAirVerticalVelocity > 620f);
+
+			if (_wasFastFalling && _lastAirVerticalVelocity > 600f
+				&& RunManager.Instance is not null && RunManager.Instance.HasRelic("aftershock_slam"))
+			{
+				int stacks = RunManager.Instance.GetRelicStacks("aftershock_slam");
+				_weapon?.TriggerDashShockwave(GlobalPosition + _baseCollisionPosition, 140f, 26f * stacks);
+			}
+
+			_wasFastFalling = false;
 		}
 
 		float inputX = Input.GetAxis(ActionMoveLeft, ActionMoveRight);
-		if (Mathf.Abs(inputX) > 0.01f)
+		if (_wallJumpLockTimer > 0f)
+		{
+			inputX = 0f;
+		}
+		else if (Mathf.Abs(inputX) > 0.01f)
 		{
 			_facingDirection = Mathf.Sign(inputX);
 		}
@@ -613,7 +677,38 @@ public partial class CharacterBody2d : CharacterBody2D
 			}
 		}
 
-		if (_isOverdriveDashing)
+		// Hyper Dash-Jump: jumping during a ground dash preserves burst speed into a long jump
+		if (onFloor && Input.IsActionJustPressed(ActionJump)
+			&& (_dashTimer > 0f || _isOverdriveDashing || _dashJumpWindowTimer > 0f)
+			&& (!Input.IsActionPressed(ActionMoveDown) || !IsStandingOnOneWay()))
+		{
+			_dashTimer = 0f;
+			_isOverdriveDashing = false;
+			_dashJumpWindowTimer = 0f;
+			_isCrouchDashing = false;
+			_postDashGraceTimer = PostDashInvulnerabilityGrace;
+			if (_sprite is not null)
+			{
+				_sprite.Modulate = _baseVisualModulate;
+			}
+
+			if (_isCrouching && CanStandUp())
+			{
+				SetCrouching(false);
+			}
+
+			float burstSpeed = Mathf.Max(Mathf.Abs(velocity.X), DashSpeed * 0.98f);
+			velocity.X = _facingDirection * burstSpeed;
+			velocity.Y = JumpVelocity * 0.92f;
+			_momentumBonusSpeed = Mathf.Max(_momentumBonusSpeed, 145f);
+			_jumpsRemaining = Mathf.Max(0, maxJumps - 1);
+			_jumpBufferTimer = 0f;
+			_coyoteTimer = 0f;
+			_squashStretch = new Vector2(1.16f, 0.86f);
+			SoundManager.Instance?.PlayJump(false);
+			SpawnLandingDust(false);
+		}
+		else if (_isOverdriveDashing)
 		{
 			if (!dashHeld || _orbEnergy <= 0f)
 			{
@@ -695,11 +790,47 @@ public partial class CharacterBody2d : CharacterBody2D
 					velocity.Y *= 0.5f;
 				}
 
+				if (isDownPressed && velocity.Y > 360f)
+				{
+					_wasFastFalling = true;
+				}
+
 				float gravityScale = isDownPressed
 				? FastFallGravityMultiplier
 				: (velocity.Y > 0f ? FallGravityMultiplier : 1.0f);
 
+				if (!isDownPressed && Mathf.Abs(velocity.Y) < ApexHangThreshold && Input.IsActionPressed(ActionJump))
+				{
+					gravityScale *= ApexGravityMultiplier;
+				}
+
 				velocity += GetGravity() * gravityScale * _externalGravityMultiplier * dt;
+
+				if (EnableWallSlide && IsOnWallOnly() && _dropThroughTimer <= 0f)
+				{
+					Vector2 wallNormal = GetWallNormal();
+					if (Mathf.Abs(wallNormal.X) > 0.7f)
+					{
+						_wallCoyoteTimer = WallCoyoteTime;
+						_lastWallNormalX = wallNormal.X;
+						if (velocity.Y > 0f && inputX * wallNormal.X < -0.1f)
+						{
+							_isWallSliding = true;
+							_facingDirection = wallNormal.X;
+							if (velocity.Y > WallSlideMaxSpeed)
+							{
+								velocity.Y = WallSlideMaxSpeed;
+							}
+
+							_wallDustTimer -= dt;
+							if (_wallDustTimer <= 0f)
+							{
+								_wallDustTimer = 0.08f;
+								SpawnWallSlideSpark(wallNormal.X);
+							}
+						}
+					}
+				}
 
 				float currentMaxFall = isDownPressed ? FastFallMaxSpeed : MaxFallSpeed;
 				if (velocity.Y > currentMaxFall)
@@ -708,10 +839,22 @@ public partial class CharacterBody2d : CharacterBody2D
 				}
 			}
 
-			if (_jumpBufferTimer > 0f && _jumpsRemaining > 0)
+			// One-Way platform drop-through when pressing Down + Jump while standing on a OneWay plank
+			bool droppedThrough = false;
+			if (onFloor && _dropThroughTimer <= 0f && Input.IsActionPressed(ActionMoveDown) && Input.IsActionJustPressed(ActionJump) && IsStandingOnOneWay())
+			{
+				GlobalPosition += new Vector2(0f, 8.0f);
+				velocity.Y = Mathf.Max(velocity.Y, 180f);
+				_coyoteTimer = 0f;
+				_jumpBufferTimer = 0f;
+				_dropThroughTimer = 0.14f;
+				droppedThrough = true;
+			}
+
+			if (!droppedThrough && _jumpBufferTimer > 0f)
 			{
 				bool canGroundJump = _coyoteTimer > 0f;
-				if (canGroundJump)
+				if (canGroundJump && _jumpsRemaining > 0)
 				{
 					if (!_isCrouching || CanStandUp())
 					{
@@ -726,9 +869,28 @@ public partial class CharacterBody2d : CharacterBody2D
 						_coyoteTimer = 0f;
 						_squashStretch = new Vector2(0.82f, 1.20f);
 						SoundManager.Instance?.PlayJump(false);
+						SpawnLandingDust(false);
 					}
 				}
-				else
+				else if (_wallCoyoteTimer > 0f && EnableWallSlide)
+				{
+					if (_isCrouching && CanStandUp())
+					{
+						SetCrouching(false);
+					}
+
+					velocity.X = _lastWallNormalX * WallJumpVelocity.X;
+					velocity.Y = WallJumpVelocity.Y;
+					_facingDirection = _lastWallNormalX;
+					_wallCoyoteTimer = 0f;
+					_jumpBufferTimer = 0f;
+					_wallJumpLockTimer = 0.12f;
+					_isWallSliding = false;
+					_squashStretch = new Vector2(0.78f, 1.24f);
+					SoundManager.Instance?.PlayJump(true);
+					SpawnWallSlideSpark(_lastWallNormalX);
+				}
+				else if (_jumpsRemaining > 0)
 				{
 					if (!_isCrouching || CanStandUp())
 					{
@@ -823,13 +985,16 @@ public partial class CharacterBody2d : CharacterBody2D
 					float dirSign = Mathf.Sign(inputX);
 					bool reversing = velocity.X * dirSign < -10f;
 
+					bool sprintHeld = InputMap.HasAction(ActionSprint) && Input.IsActionPressed(ActionSprint);
+					float sprintRateBoost = sprintHeld ? (_statSheet?.GetStat(StatType.SprintMultiplier) ?? 1.4f) : 1.0f;
+
 					if (reversing)
 					{
 						_momentumBonusSpeed = 0f;
 					}
 					else if (Mathf.Abs(velocity.X) >= SprintSpeed * 0.92f && _surfaceSpeedMultiplier >= 0.95f)
 					{
-						_momentumBonusSpeed += MomentumBuildRate * dt;
+						_momentumBonusSpeed += MomentumBuildRate * sprintRateBoost * dt;
 					}
 
 					float uncappedTargetSpeed = (SprintSpeed * EffectiveMoveSpeedScale + _momentumBonusSpeed) * _surfaceSpeedMultiplier * _speedBoostMultiplier;
@@ -863,6 +1028,12 @@ public partial class CharacterBody2d : CharacterBody2D
 
 		Velocity = velocity;
 		MoveAndSlide();
+
+		// Corner correction: if rising and barely clipping a platform edge by <= 7px, nudge around it
+		if (!IsOnFloor() && IsOnCeiling() && _lastAirVerticalVelocity < -80f && _dashTimer <= 0f && !_isOverdriveDashing)
+		{
+			TryApplyCornerCorrection(_lastAirVerticalVelocity);
+		}
 
 		// Controlla se il giocatore puo' aggrapparsi a un bordo mentre e' in aria
 		if (!IsOnFloor() && _dashTimer <= 0f && !_isOverdriveDashing && TryGrabLedge(inputX))
@@ -1238,16 +1409,39 @@ public partial class CharacterBody2d : CharacterBody2D
 	{
 		_topHudLayer = new CanvasLayer { Layer = 6 };
 
-		var panel = new VBoxContainer
+		var glassPanel = new PanelContainer
 		{
 			AnchorLeft = 0.5f,
 			AnchorRight = 0.5f,
-			OffsetLeft = -95f,
-			OffsetRight = 95f,
-			OffsetTop = 10f,
+			OffsetLeft = -118f,
+			OffsetRight = 118f,
+			OffsetTop = 8f,
+			MouseFilter = Control.MouseFilterEnum.Ignore
+		};
+		glassPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+		{
+			BgColor = new Color(0.05f, 0.07f, 0.11f, 0.72f),
+			BorderColor = new Color(0.22f, 0.95f, 1.0f, 0.28f),
+			BorderWidthLeft = 1,
+			BorderWidthTop = 1,
+			BorderWidthRight = 1,
+			BorderWidthBottom = 1,
+			CornerRadiusTopLeft = 6,
+			CornerRadiusTopRight = 6,
+			CornerRadiusBottomRight = 6,
+			CornerRadiusBottomLeft = 6,
+			ContentMarginLeft = 10,
+			ContentMarginTop = 5,
+			ContentMarginRight = 10,
+			ContentMarginBottom = 5
+		});
+
+		var panel = new VBoxContainer
+		{
 			MouseFilter = Control.MouseFilterEnum.Ignore
 		};
 		panel.AddThemeConstantOverride("separation", 2);
+		glassPanel.AddChild(panel);
 
 		_speedCounterLabel = new Label
 		{
@@ -1302,7 +1496,17 @@ public partial class CharacterBody2d : CharacterBody2D
 		_dashPipsLabel.AddThemeColorOverride("font_color", new Color("#38f2ff"));
 		panel.AddChild(_dashPipsLabel);
 
-		_topHudLayer.AddChild(panel);
+		_abilityHudLabel = new Label
+		{
+			Text = "[F] ONDA CRONO: PRONTA",
+			HorizontalAlignment = HorizontalAlignment.Center,
+			MouseFilter = Control.MouseFilterEnum.Ignore
+		};
+		_abilityHudLabel.AddThemeFontSizeOverride("font_size", 9);
+		_abilityHudLabel.AddThemeColorOverride("font_color", new Color("#4ef29b"));
+		panel.AddChild(_abilityHudLabel);
+
+		_topHudLayer.AddChild(glassPanel);
 		AddChild(_topHudLayer);
 		UpdateTopHud();
 	}
@@ -1361,6 +1565,26 @@ public partial class CharacterBody2d : CharacterBody2D
 			}
 
 			_dashPipsLabel.Text = new string(chars[..pos]);
+		}
+
+		if (_abilityHudLabel is not null && _weapon is not null && IsInstanceValid(_weapon))
+		{
+			float rem = _weapon.ChronoBurstRemaining;
+			int stateKey = rem <= 0.01f ? 0 : Mathf.CeilToInt(rem);
+			if (stateKey != _lastDisplayedBurstState)
+			{
+				_lastDisplayedBurstState = stateKey;
+				if (stateKey == 0)
+				{
+					_abilityHudLabel.Text = "[F] ONDA CRONO: PRONTA";
+					_abilityHudLabel.AddThemeColorOverride("font_color", new Color("#4ef29b"));
+				}
+				else
+				{
+					_abilityHudLabel.Text = $"[F] ONDA CRONO: {stateKey}s";
+					_abilityHudLabel.AddThemeColorOverride("font_color", new Color("#94a3b8"));
+				}
+			}
 		}
 	}
 
@@ -1598,6 +1822,12 @@ public partial class CharacterBody2d : CharacterBody2D
 			_weapon?.TriggerDashShockwave(GlobalPosition + _baseCollisionPosition, 110f, 18f * stacks);
 		}
 
+		if (RunManager.Instance is not null && RunManager.Instance.HasRelic("dash_reload"))
+		{
+			int stacks = RunManager.Instance.GetRelicStacks("dash_reload");
+			_weapon?.FireCounterBolts(GlobalPosition + _baseCollisionPosition, 2 + stacks);
+		}
+
 		_isCrouchDashing = asCrouchDash;
 		_dashTimer = asCrouchDash ? CrouchDashDuration : DashDuration;
 		_postDashGraceTimer = 0f;
@@ -1671,6 +1901,10 @@ public partial class CharacterBody2d : CharacterBody2D
 		_isCrouchDashing = false;
 		_isOverdriveDashing = false;
 		_postDashGraceTimer = PostDashInvulnerabilityGrace;
+		if (onFloor)
+		{
+			_dashJumpWindowTimer = 0.09f;
+		}
 
 		if (_postDashGraceTimer <= 0f)
 		{
@@ -1690,16 +1924,9 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private void SetDashInvulnerability(bool active)
 	{
-		if (active)
-		{
-			CollisionMask = _baseCollisionMask & ~DashObstacleCollisionMask;
-			CollisionLayer = _baseCollisionLayer & ~DashPlayerCollisionLayer;
-		}
-		else
-		{
-			CollisionMask = _baseCollisionMask;
-			CollisionLayer = _baseCollisionLayer;
-		}
+		// Keep World & Sensor layer bits intact so BoostRings, Shards, and Perfect Dodge sensors keep firing mid-dash.
+		CollisionMask = _baseCollisionMask;
+		CollisionLayer = _baseCollisionLayer;
 
 		if (_vitalityComponent is not null && IsInstanceValid(_vitalityComponent))
 		{
@@ -1709,6 +1936,112 @@ public partial class CharacterBody2d : CharacterBody2D
 				_vitalityComponent.StartInvulnerability(Mathf.Max(DashDuration, CrouchDashDuration) + PostDashInvulnerabilityGrace);
 			}
 		}
+	}
+
+	private bool IsStandingOnOneWay()
+	{
+		int count = GetSlideCollisionCount();
+		for (int i = 0; i < count; i++)
+		{
+			KinematicCollision2D? col = GetSlideCollision(i);
+			if (col is null || col.GetNormal().Y > -0.5f)
+			{
+				continue;
+			}
+
+			if (col.GetCollider() is Node colliderNode && IsOneWayCollider(colliderNode))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private void TryApplyCornerCorrection(float risingVelY)
+	{
+		const float maxNudge = 7.0f;
+		Transform2D baseXform = GlobalTransform;
+		for (float step = 2.0f; step <= maxNudge; step += 2.5f)
+		{
+			Transform2D rightXform = baseXform;
+			rightXform.Origin = new Vector2(baseXform.Origin.X + step, baseXform.Origin.Y);
+			if (!TestMove(rightXform, new Vector2(0f, -4f)))
+			{
+				GlobalPosition = new Vector2(GlobalPosition.X + step, GlobalPosition.Y);
+				Velocity = new Vector2(Velocity.X, risingVelY);
+				return;
+			}
+
+			Transform2D leftXform = baseXform;
+			leftXform.Origin = new Vector2(baseXform.Origin.X - step, baseXform.Origin.Y);
+			if (!TestMove(leftXform, new Vector2(0f, -4f)))
+			{
+				GlobalPosition = new Vector2(GlobalPosition.X - step, GlobalPosition.Y);
+				Velocity = new Vector2(Velocity.X, risingVelY);
+				return;
+			}
+		}
+	}
+
+	private void SpawnLandingDust(bool heavy)
+	{
+		Node? parent = GetParent();
+		if (parent is null || !IsInstanceValid(parent))
+		{
+			return;
+		}
+
+		var dust = new CpuParticles2D
+		{
+			Position = ToGlobal(_baseCollisionPosition + new Vector2(0f, _baseShapeHalfHeight)),
+			Emitting = true,
+			OneShot = true,
+			Explosiveness = 1.0f,
+			Amount = heavy ? 12 : 6,
+			Lifetime = heavy ? 0.34f : 0.22f,
+			Direction = new Vector2(0f, -1f),
+			Spread = 75f,
+			InitialVelocityMin = heavy ? 45f : 25f,
+			InitialVelocityMax = heavy ? 120f : 65f,
+			Gravity = new Vector2(0f, 180f),
+			ScaleAmountMin = 2.0f,
+			ScaleAmountMax = heavy ? 4.2f : 3.0f,
+			Color = new Color(0.85f, 0.94f, 1.0f, 0.6f),
+			ZIndex = ZIndex - 1
+		};
+		parent.AddChild(dust);
+		dust.Finished += dust.QueueFree;
+	}
+
+	private void SpawnWallSlideSpark(float wallNormalX)
+	{
+		Node? parent = GetParent();
+		if (parent is null || !IsInstanceValid(parent))
+		{
+			return;
+		}
+
+		var spark = new CpuParticles2D
+		{
+			Position = ToGlobal(_baseCollisionPosition + new Vector2(-wallNormalX * _baseShapeHalfWidth, 0f)),
+			Emitting = true,
+			OneShot = true,
+			Explosiveness = 0.9f,
+			Amount = 4,
+			Lifetime = 0.2f,
+			Direction = new Vector2(wallNormalX, -0.5f),
+			Spread = 45f,
+			InitialVelocityMin = 30f,
+			InitialVelocityMax = 80f,
+			Gravity = new Vector2(0f, 160f),
+			ScaleAmountMin = 1.8f,
+			ScaleAmountMax = 2.8f,
+			Color = new Color("#38f2ff"),
+			ZIndex = ZIndex - 1
+		};
+		parent.AddChild(spark);
+		spark.Finished += spark.QueueFree;
 	}
 
 	private void SpawnDashAfterimage(Color tint)

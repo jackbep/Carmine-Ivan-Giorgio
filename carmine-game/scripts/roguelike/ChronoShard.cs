@@ -14,6 +14,8 @@ public partial class ChronoShard : Area2D
 	private const uint InteractablesLayer = 128u;
 	private const uint DetectMask = 1u | 2u;
 	private static readonly Color ShardColor = new("#38f2ff");
+	private static readonly StringName GroupPlayer = new("player");
+	private static readonly NodePath VitalityPath = new("VitalityComponent");
 
 	private readonly Vector2[] _diamondBuffer = new Vector2[4];
 	private int _value = 1;
@@ -52,7 +54,7 @@ public partial class ChronoShard : Area2D
 
 		if (_targetPlayer is null || !IsInstanceValid(_targetPlayer))
 		{
-			_targetPlayer = GetTree()?.GetFirstNodeInGroup("player") as CharacterBody2D;
+			_targetPlayer = GetTree()?.GetFirstNodeInGroup(GroupPlayer) as CharacterBody2D;
 		}
 
 		float magnetRadius = 140f + (MetaProgression.Instance?.GetMagnetBonusRadius() ?? 0f);
@@ -72,7 +74,8 @@ public partial class ChronoShard : Area2D
 		}
 
 		GlobalPosition += _velocity * dt;
-		QueueRedraw();
+		float pulse = 1.0f + Mathf.Sin(_time * 6f) * 0.12f;
+		Scale = new Vector2(pulse, pulse);
 	}
 
 	private void OnBodyEntered(Node2D body)
@@ -86,7 +89,7 @@ public partial class ChronoShard : Area2D
 		RunManager.Instance?.AddShards(_value);
 		SoundManager.Instance?.PlayShardPickup();
 
-		VitalityComponent? vit = body.GetNodeOrNull<VitalityComponent>("VitalityComponent");
+		VitalityComponent? vit = body.GetNodeOrNull<VitalityComponent>(VitalityPath);
 		vit?.ModifyVitality(0.6f * _value);
 
 		EventBus.Instance?.EmitWorldPopup(GlobalPosition + new Vector2(0f, -14f), $"+{_value} FRAM.", ShardColor);
@@ -95,7 +98,7 @@ public partial class ChronoShard : Area2D
 
 	public override void _Draw()
 	{
-		float s = 6.5f + Mathf.Sin(_time * 6f) * 0.8f;
+		const float s = 6.5f;
 		_diamondBuffer[0] = new Vector2(0f, -s);
 		_diamondBuffer[1] = new Vector2(s * 0.65f, 0f);
 		_diamondBuffer[2] = new Vector2(0f, s);
