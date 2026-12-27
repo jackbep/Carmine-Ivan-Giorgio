@@ -27,9 +27,16 @@ public partial class SettingsMenuOverlay : CanvasLayer
 	private Button? _restartButton;
 	private Button? _menuButton;
 	private HSlider? _fovSlider;
+	private HSlider? _shakeSlider;
 	private HSlider? _volumeSlider;
+	private HSlider? _musicSlider;
+	private HSlider? _sfxSlider;
 	private Label? _fovValueLabel;
+	private Label? _shakeValueLabel;
 	private Label? _volumeValueLabel;
+	private Label? _musicValueLabel;
+	private Label? _sfxValueLabel;
+	private Label? _buildSummaryLabel;
 	private Label? _resolutionValueLabel;
 	private Label? _resolutionHintLabel;
 	private bool _wasPausedBeforeOpen;
@@ -97,9 +104,24 @@ public partial class SettingsMenuOverlay : CanvasLayer
 			_fovSlider.ValueChanged -= OnFovSliderChanged;
 		}
 
+		if (_shakeSlider is not null && IsInstanceValid(_shakeSlider))
+		{
+			_shakeSlider.ValueChanged -= OnShakeSliderChanged;
+		}
+
 		if (_volumeSlider is not null && IsInstanceValid(_volumeSlider))
 		{
 			_volumeSlider.ValueChanged -= OnVolumeSliderChanged;
+		}
+
+		if (_musicSlider is not null && IsInstanceValid(_musicSlider))
+		{
+			_musicSlider.ValueChanged -= OnMusicSliderChanged;
+		}
+
+		if (_sfxSlider is not null && IsInstanceValid(_sfxSlider))
+		{
+			_sfxSlider.ValueChanged -= OnSfxSliderChanged;
 		}
 
 		if (Visible && IsInsideTree())
@@ -182,12 +204,22 @@ public partial class SettingsMenuOverlay : CanvasLayer
 
 		var title = new Label
 		{
-			Text = "IMPOSTAZIONI VIDEO",
+			Text = "RUN4LIFE  •  PAUSA & IMPOSTAZIONI",
 			HorizontalAlignment = HorizontalAlignment.Center
 		};
 		title.AddThemeFontSizeOverride("font_size", 20);
 		title.AddThemeColorOverride("font_color", AccentColor);
 		vbox.AddChild(title);
+
+		_buildSummaryLabel = new Label
+		{
+			Text = string.Empty,
+			HorizontalAlignment = HorizontalAlignment.Center,
+			AutowrapMode = TextServer.AutowrapMode.WordSmart
+		};
+		_buildSummaryLabel.AddThemeFontSizeOverride("font_size", 11);
+		_buildSummaryLabel.AddThemeColorOverride("font_color", MutedTextColor);
+		vbox.AddChild(_buildSummaryLabel);
 
 		var divider = new ColorRect
 		{
@@ -293,6 +325,25 @@ public partial class SettingsMenuOverlay : CanvasLayer
 		_fovValueLabel.AddThemeColorOverride("font_color", AccentColor);
 		fovRow.AddChild(_fovValueLabel);
 
+		// Row 3b: Screen Shake slider
+		var shakeRow = new HBoxContainer();
+		shakeRow.AddThemeConstantOverride("separation", 10);
+		vbox.AddChild(shakeRow);
+
+		var shakeTitle = new Label { Text = "Screen Shake", CustomMinimumSize = new Vector2(115f, 0f), VerticalAlignment = VerticalAlignment.Center };
+		shakeTitle.AddThemeFontSizeOverride("font_size", 14);
+		shakeTitle.AddThemeColorOverride("font_color", TextColor);
+		shakeRow.AddChild(shakeTitle);
+
+		_shakeSlider = new HSlider { MinValue = 0.0, MaxValue = 1.5, Step = 0.05, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(140f, 24f) };
+		_shakeSlider.ValueChanged += OnShakeSliderChanged;
+		shakeRow.AddChild(_shakeSlider);
+
+		_shakeValueLabel = new Label { CustomMinimumSize = new Vector2(52f, 0f), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+		_shakeValueLabel.AddThemeFontSizeOverride("font_size", 14);
+		_shakeValueLabel.AddThemeColorOverride("font_color", AccentColor);
+		shakeRow.AddChild(_shakeValueLabel);
+
 		// Row 4: Audio toggle
 		var soundRow = new HBoxContainer();
 		soundRow.AddThemeConstantOverride("separation", 12);
@@ -348,6 +399,44 @@ public partial class SettingsMenuOverlay : CanvasLayer
 		_volumeValueLabel.AddThemeColorOverride("font_color", AccentColor);
 		volRow.AddChild(_volumeValueLabel);
 
+		// Row 5b: Music Volume slider
+		var musRow = new HBoxContainer();
+		musRow.AddThemeConstantOverride("separation", 10);
+		vbox.AddChild(musRow);
+
+		var musTitle = new Label { Text = "Musica", CustomMinimumSize = new Vector2(115f, 0f), VerticalAlignment = VerticalAlignment.Center };
+		musTitle.AddThemeFontSizeOverride("font_size", 14);
+		musTitle.AddThemeColorOverride("font_color", TextColor);
+		musRow.AddChild(musTitle);
+
+		_musicSlider = new HSlider { MinValue = 0.0, MaxValue = 1.0, Step = 0.05, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(140f, 24f) };
+		_musicSlider.ValueChanged += OnMusicSliderChanged;
+		musRow.AddChild(_musicSlider);
+
+		_musicValueLabel = new Label { CustomMinimumSize = new Vector2(52f, 0f), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+		_musicValueLabel.AddThemeFontSizeOverride("font_size", 14);
+		_musicValueLabel.AddThemeColorOverride("font_color", AccentColor);
+		musRow.AddChild(_musicValueLabel);
+
+		// Row 5c: SFX Volume slider
+		var sfxRow = new HBoxContainer();
+		sfxRow.AddThemeConstantOverride("separation", 10);
+		vbox.AddChild(sfxRow);
+
+		var sfxTitle = new Label { Text = "SFX", CustomMinimumSize = new Vector2(115f, 0f), VerticalAlignment = VerticalAlignment.Center };
+		sfxTitle.AddThemeFontSizeOverride("font_size", 14);
+		sfxTitle.AddThemeColorOverride("font_color", TextColor);
+		sfxRow.AddChild(sfxTitle);
+
+		_sfxSlider = new HSlider { MinValue = 0.0, MaxValue = 1.0, Step = 0.05, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(140f, 24f) };
+		_sfxSlider.ValueChanged += OnSfxSliderChanged;
+		sfxRow.AddChild(_sfxSlider);
+
+		_sfxValueLabel = new Label { CustomMinimumSize = new Vector2(52f, 0f), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+		_sfxValueLabel.AddThemeFontSizeOverride("font_size", 14);
+		_sfxValueLabel.AddThemeColorOverride("font_color", AccentColor);
+		sfxRow.AddChild(_sfxValueLabel);
+
 		var btnRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
 		btnRow.AddThemeConstantOverride("separation", 10);
 		vbox.AddChild(btnRow);
@@ -364,6 +453,11 @@ public partial class SettingsMenuOverlay : CanvasLayer
 		_resumeButton.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
 		_resumeButton.Pressed += OnResumePressed;
 		vbox.AddChild(_resumeButton);
+
+		var footer = new Label { Text = "Run4Life  •  © sakai23", HorizontalAlignment = HorizontalAlignment.Center };
+		footer.AddThemeFontSizeOverride("font_size", 10);
+		footer.AddThemeColorOverride("font_color", MutedTextColor);
+		vbox.AddChild(footer);
 	}
 
 	private void RefreshLabels()
@@ -412,6 +506,16 @@ public partial class SettingsMenuOverlay : CanvasLayer
 			_fovValueLabel.Text = $"{mgr.CameraZoom:0.00}x";
 		}
 
+		if (_shakeSlider is not null)
+		{
+			_shakeSlider.SetValueNoSignal(mgr.ScreenShakeIntensity);
+		}
+
+		if (_shakeValueLabel is not null)
+		{
+			_shakeValueLabel.Text = $"{Mathf.RoundToInt(mgr.ScreenShakeIntensity * 100f)}%";
+		}
+
 		if (_soundButton is not null)
 		{
 			_soundButton.Text = mgr.SoundEnabled ? "AUDIO: ATTIVO" : "AUDIO: MUTO";
@@ -426,13 +530,44 @@ public partial class SettingsMenuOverlay : CanvasLayer
 		{
 			_volumeValueLabel.Text = $"{Mathf.RoundToInt(mgr.MasterVolume * 100f)}%";
 		}
+
+		if (_musicSlider is not null)
+		{
+			_musicSlider.SetValueNoSignal(mgr.MusicVolume);
+		}
+
+		if (_musicValueLabel is not null)
+		{
+			_musicValueLabel.Text = $"{Mathf.RoundToInt(mgr.MusicVolume * 100f)}%";
+		}
+
+		if (_sfxSlider is not null)
+		{
+			_sfxSlider.SetValueNoSignal(mgr.SfxVolume);
+		}
+
+		if (_sfxValueLabel is not null)
+		{
+			_sfxValueLabel.Text = $"{Mathf.RoundToInt(mgr.SfxVolume * 100f)}%";
+		}
+
+		if (_buildSummaryLabel is not null && RunManager.Instance is not null)
+		{
+			RunManager rm = RunManager.Instance;
+			string chName = CarmineGame.Resources.CharacterArchetype.Get(rm.ActiveCharacter).DisplayName;
+			string diffName = SaveManager.GetDifficultyProfile(rm.ActiveDifficulty).Title;
+			_buildSummaryLabel.Text = $"{chName} • {diffName} • Oggetti: {rm.AcquiredItems.Count} • Sinergie: {rm.ActiveSynergies.Count} • Seed: {rm.MasterSeed:X}";
+		}
 	}
 
 	private void OnFullscreenPressed() => SettingsManager.Instance?.ToggleFullscreen();
 	private void OnResolutionDownPressed() => SettingsManager.Instance?.DecreaseResolution();
 	private void OnResolutionUpPressed() => SettingsManager.Instance?.IncreaseResolution();
 	private void OnFovSliderChanged(double value) => SettingsManager.Instance?.SetCameraZoom((float)value);
+	private void OnShakeSliderChanged(double value) => SettingsManager.Instance?.SetScreenShake((float)value);
 	private void OnVolumeSliderChanged(double value) => SettingsManager.Instance?.SetMasterVolume((float)value);
+	private void OnMusicSliderChanged(double value) => SettingsManager.Instance?.SetMusicVolume((float)value);
+	private void OnSfxSliderChanged(double value) => SettingsManager.Instance?.SetSfxVolume((float)value);
 	private void OnSoundPressed() => SettingsManager.Instance?.ToggleSound();
 	private void OnResumePressed() => CloseMenu();
 

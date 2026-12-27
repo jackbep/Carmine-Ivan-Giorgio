@@ -90,7 +90,7 @@ public partial class ChronoShard : Area2D
 		SoundManager.Instance?.PlayShardPickup();
 
 		VitalityComponent? vit = body.GetNodeOrNull<VitalityComponent>(VitalityPath);
-		vit?.ModifyVitality(0.6f * _value);
+		vit?.ModifyVitality(0.25f * _value);
 
 		EventBus.Instance?.EmitWorldPopup(GlobalPosition + new Vector2(0f, -14f), $"+{_value} FRAM.", ShardColor);
 		QueueFree();

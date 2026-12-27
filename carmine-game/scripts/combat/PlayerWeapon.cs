@@ -34,6 +34,8 @@ public partial class PlayerWeapon : Node2D
 	private CharacterBody2d? _player;
 	private StatSheet? _statSheet;
 	private VitalityComponent? _vitality;
+	private ProstheticRig? _prostheticRig;
+	private InventoryComponent? _inventory;
 	private float _fireCooldown;
 	private float _chronoBurstTimer;
 	private float _orbitalContactTimer;
@@ -50,12 +52,15 @@ public partial class PlayerWeapon : Node2D
 
 	public Node2D? ProjectileContainer { get; set; }
 	public float ChronoBurstRemaining => _chronoBurstTimer;
+	public Vector2 AimDirection => _aimDir;
 
 	public override void _Ready()
 	{
 		_player = GetParent<CharacterBody2d>();
 		_statSheet = _player?.GetNodeOrNull<StatSheet>(StatSheetPath);
 		_vitality = _player?.GetNodeOrNull<VitalityComponent>(VitalityPath);
+		_prostheticRig = _player?.GetNodeOrNull<ProstheticRig>("ProstheticRig");
+		_inventory = _player?.GetNodeOrNull<InventoryComponent>("InventoryComponent");
 		ZIndex = 4;
 	}
 
@@ -70,11 +75,25 @@ public partial class PlayerWeapon : Node2D
 		{
 			if (mb.ButtonIndex == MouseButton.WheelUp)
 			{
-				RunManager.Instance?.CycleWeapon(1);
+				if (_prostheticRig is not null && _prostheticRig.UnlockedArms.Count > 1)
+				{
+					_prostheticRig.CycleArmProsthetic(1);
+				}
+				else
+				{
+					RunManager.Instance?.CycleWeapon(1);
+				}
 			}
 			else if (mb.ButtonIndex == MouseButton.WheelDown)
 			{
-				RunManager.Instance?.CycleWeapon(-1);
+				if (_prostheticRig is not null && _prostheticRig.UnlockedArms.Count > 1)
+				{
+					_prostheticRig.CycleArmProsthetic(-1);
+				}
+				else
+				{
+					RunManager.Instance?.CycleWeapon(-1);
+				}
 			}
 		}
 	}
@@ -105,14 +124,22 @@ public partial class PlayerWeapon : Node2D
 		bool weaponKeyDown = Input.IsKeyPressed(Key.Q);
 		if (weaponKeyDown && !_prevWeaponKeyDown)
 		{
-			RunManager.Instance?.CycleWeapon(1);
-			if (RunManager.Instance is not null && RunManager.Instance.UnlockedWeapons.Count > 1)
+			if (_prostheticRig is not null && _prostheticRig.UnlockedArms.Count > 1)
 			{
-				EventBus.Instance?.EmitWorldPopup(
-					_player.GlobalPosition + _player.CollisionCenterOffset + new Vector2(0f, -34f),
-					RunManager.GetWeaponDisplayName(RunManager.Instance.ActiveWeapon),
-					GetWeaponAccent(RunManager.Instance.ActiveWeapon));
+				_prostheticRig.CycleArmProsthetic(1);
 				SoundManager.Instance?.PlayOrbPickup();
+			}
+			else
+			{
+				RunManager.Instance?.CycleWeapon(1);
+				if (RunManager.Instance is not null && RunManager.Instance.UnlockedWeapons.Count > 1)
+				{
+					EventBus.Instance?.EmitWorldPopup(
+						_player.GlobalPosition + _player.CollisionCenterOffset + new Vector2(0f, -34f),
+						RunManager.GetWeaponDisplayName(RunManager.Instance.ActiveWeapon),
+						GetWeaponAccent(RunManager.Instance.ActiveWeapon));
+					SoundManager.Instance?.PlayOrbPickup();
+				}
 			}
 		}
 		_prevWeaponKeyDown = weaponKeyDown;
@@ -125,6 +152,7 @@ public partial class PlayerWeapon : Node2D
 		_prevBurstKeyDown = burstKeyDown;
 
 		UpdateAimDirection();
+		_prostheticRig?.SetAimAndRecoil(_aimDir, _recoilOffset);
 
 		if (InputMap.HasAction(ActionShoot) && Input.IsActionPressed(ActionShoot) && _fireCooldown <= 0f)
 		{
@@ -263,36 +291,53 @@ public partial class PlayerWeapon : Node2D
 			return;
 		}
 
+		ProstheticData? armProsthetic = _prostheticRig?.GetEquipped(ProstheticSlot.Arm);
+		ProstheticAttackStyle armStyle = armProsthetic?.Style ?? ProstheticAttackStyle.PulseBolt;
 		WeaponKind weapon = RunManager.Instance?.ActiveWeapon ?? WeaponKind.PulseCarbine;
 
-		float rateMult = weapon switch
+		float rateMult = armStyle switch
 		{
-			WeaponKind.ScatterNova => 0.56f,
-			WeaponKind.RailLance => 0.42f,
-			WeaponKind.VoidGlaive => 0.72f,
+			ProstheticAttackStyle.ScatterShot => 0.56f,
+			ProstheticAttackStyle.LaserBeam => 0.48f,
+			ProstheticAttackStyle.RailPiercer => 0.40f,
+			ProstheticAttackStyle.NeedleBurst => 1.35f,
+			ProstheticAttackStyle.MeleeSlash => 0.82f,
+			ProstheticAttackStyle.VoltaicArcBlade => 0.76f,
+			ProstheticAttackStyle.BouncingMortar => 0.50f,
+			ProstheticAttackStyle.PlasmaBomb => 0.46f,
 			_ => 1.0f
 		};
-		float dmgMult = weapon switch
+		float dmgMult = armStyle switch
 		{
-			WeaponKind.ScatterNova => 0.46f,
-			WeaponKind.RailLance => 2.35f,
-			WeaponKind.VoidGlaive => 1.25f,
+			ProstheticAttackStyle.ScatterShot => 0.48f,
+			ProstheticAttackStyle.LaserBeam => 2.20f,
+			ProstheticAttackStyle.RailPiercer => 2.55f,
+			ProstheticAttackStyle.NeedleBurst => 0.42f,
+			ProstheticAttackStyle.MeleeSlash => 1.65f,
+			ProstheticAttackStyle.VoltaicArcBlade => 1.80f,
+			ProstheticAttackStyle.BouncingMortar => 1.60f,
+			ProstheticAttackStyle.PlasmaBomb => 1.85f,
 			_ => 1.0f
 		};
-		float speedMult = weapon switch
+		float speedMult = armStyle switch
 		{
-			WeaponKind.ScatterNova => 0.92f,
-			WeaponKind.RailLance => 1.75f,
-			WeaponKind.VoidGlaive => 0.85f,
+			ProstheticAttackStyle.ScatterShot => 0.92f,
+			ProstheticAttackStyle.LaserBeam => 1.85f,
+			ProstheticAttackStyle.RailPiercer => 2.15f,
+			ProstheticAttackStyle.NeedleBurst => 1.30f,
+			ProstheticAttackStyle.MeleeSlash or ProstheticAttackStyle.VoltaicArcBlade => 0.95f,
+			ProstheticAttackStyle.BouncingMortar or ProstheticAttackStyle.PlasmaBomb => 0.72f,
 			_ => 1.0f
 		};
 
-		float fireRate = MathF.Max(0.4f, _statSheet.GetStat(StatType.FireRate) * rateMult);
+		float styleScale = 1.0f + (RunManager.Instance?.StyleChroniclerBonus ?? 0f);
+		float fireRate = MathF.Max(0.4f, _statSheet.GetStat(StatType.FireRate) * rateMult * styleScale);
 		_fireCooldown = 1.0f / fireRate;
-		_recoilOffset = weapon == WeaponKind.RailLance ? 9.5f : 6.0f;
+		_recoilOffset = armStyle is ProstheticAttackStyle.LaserBeam or ProstheticAttackStyle.RailPiercer or ProstheticAttackStyle.ScatterShot ? 9.5f
+			: (armStyle == ProstheticAttackStyle.NeedleBurst ? 2.5f : 6.0f);
 		_shotCounter++;
 
-		float baseDmg = _statSheet.GetStat(StatType.BulletDamage) * dmgMult * (RunManager.Instance?.WeaponDamageBonusMultiplier ?? 1f);
+		float baseDmg = _statSheet.GetStat(StatType.BulletDamage) * dmgMult * styleScale * (RunManager.Instance?.WeaponDamageBonusMultiplier ?? 1f);
 		if (RunManager.Instance is not null && RunManager.Instance.HasRelic("void_hunger"))
 		{
 			baseDmg *= RunManager.Instance.ComboDamageMultiplier;
@@ -305,20 +350,33 @@ public partial class PlayerWeapon : Node2D
 		}
 
 		float bulletSpeed = MathF.Max(220f, _statSheet.GetStat(StatType.BulletSpeed) * speedMult);
-		float critChance = Mathf.Clamp(_statSheet.GetStat(StatType.CritChance) + (weapon == WeaponKind.RailLance ? 0.18f : 0f), 0f, 0.95f);
+		float critChance = Mathf.Clamp(_statSheet.GetStat(StatType.CritChance)
+			+ (armStyle == ProstheticAttackStyle.LaserBeam ? 0.18f : 0f)
+			+ (RunManager.Instance?.IsTimeDilationActive == true ? 0.25f : 0f), 0f, 0.95f);
+		if (_player.ConsumeDodgeCritBuff())
+		{
+			critChance = 1.0f;
+		}
+
 		float critMult = MathF.Max(1.25f, _statSheet.GetStat(StatType.CritDamage));
 		int extraProj = Math.Max(0, Mathf.RoundToInt(_statSheet.GetStat(StatType.ProjectileCount)) - 1);
-		int count = weapon == WeaponKind.ScatterNova ? Math.Clamp(4 + extraProj, 4, 11) : Math.Clamp(1 + extraProj, 1, 9);
-		int pierce = Math.Max(0, Mathf.RoundToInt(_statSheet.GetStat(StatType.ProjectilePierce)) + (weapon == WeaponKind.RailLance ? 2 : 0));
-		int bounce = Math.Max(0, Mathf.RoundToInt(_statSheet.GetStat(StatType.ProjectileBounce)) + (weapon == WeaponKind.VoidGlaive ? 2 : 0));
-		float explosionRadius = MathF.Max(0f, _statSheet.GetStat(StatType.ExplosionRadius));
-		int chainCount = Math.Max(0, Mathf.RoundToInt(_statSheet.GetStat(StatType.ChainLightningCount)));
+		int count = armStyle == ProstheticAttackStyle.ScatterShot ? Math.Clamp(5 + extraProj, 5, 11)
+			: (armStyle == ProstheticAttackStyle.NeedleBurst ? Math.Clamp(3 + extraProj, 3, 7) : Math.Clamp(1 + extraProj, 1, 9));
+		int pierce = Math.Max(0, Mathf.RoundToInt(_statSheet.GetStat(StatType.ProjectilePierce))
+			+ (armStyle == ProstheticAttackStyle.LaserBeam ? 3 : (armStyle == ProstheticAttackStyle.RailPiercer ? 5 : 0)));
+		int bounce = Math.Max(0, Mathf.RoundToInt(_statSheet.GetStat(StatType.ProjectileBounce))
+			+ (armStyle == ProstheticAttackStyle.BouncingMortar ? 3 : (armStyle == ProstheticAttackStyle.PlasmaBomb ? 2 : 0)));
+		float explosionRadius = MathF.Max(0f, _statSheet.GetStat(StatType.ExplosionRadius))
+			+ (armStyle == ProstheticAttackStyle.BouncingMortar ? 48f : (armStyle == ProstheticAttackStyle.PlasmaBomb ? 72f : 0f));
+		int chainCount = Math.Max(0, Mathf.RoundToInt(_statSheet.GetStat(StatType.ChainLightningCount))
+			+ (armStyle == ProstheticAttackStyle.VoltaicArcBlade ? 2 : 0));
 		float cryoDuration = MathF.Max(0f, _statSheet.GetStat(StatType.CryoDuration));
-		float homing = weapon == WeaponKind.VoidGlaive ? 5.8f : 0f;
-		float knockScale = weapon == WeaponKind.ScatterNova ? 1.55f : (weapon == WeaponKind.RailLance ? 1.85f : 1.0f);
+		float homing = weapon == WeaponKind.VoidGlaive && armStyle is not (ProstheticAttackStyle.BouncingMortar or ProstheticAttackStyle.PlasmaBomb) ? 5.8f : 0f;
+		float knockScale = armStyle == ProstheticAttackStyle.ScatterShot ? 1.55f : (armStyle is ProstheticAttackStyle.LaserBeam or ProstheticAttackStyle.RailPiercer ? 1.85f : 1.0f);
+		float gravityScale = armStyle is ProstheticAttackStyle.BouncingMortar or ProstheticAttackStyle.PlasmaBomb ? 0.58f : 0f;
 
 		float echoChance = Mathf.Clamp(_statSheet.GetStat(StatType.EchoShotChance), 0f, 0.85f);
-		bool triggerEcho = echoChance > 0f && GD.Randf() < echoChance;
+		bool triggerEcho = (echoChance > 0f && GD.Randf() < echoChance) || (_inventory?.HasDoublePulse == true && _shotCounter % 2 == 0);
 
 		float vampHeal = 0f;
 		if (RunManager.Instance is not null && RunManager.Instance.HasRelic("vampiric_hourglass") && (_shotCounter % 4 == 0))
@@ -326,28 +384,148 @@ public partial class PlayerWeapon : Node2D
 			vampHeal = 1.6f * RunManager.Instance.GetRelicStacks("vampiric_hourglass");
 		}
 
-		float spreadStep = weapon == WeaponKind.ScatterNova ? 0.11f : (count > 1 ? 0.14f : 0f);
-		float startAngle = -spreadStep * (count - 1) * 0.5f;
-		float baseAngle = _aimDir.Angle();
 		Vector2 spawnOrigin = _player.GlobalPosition + _player.CollisionCenterOffset + _aimDir * 16f;
-		Color weaponColor = GetWeaponAccent(weapon);
+		Color weaponColor = armProsthetic?.AccentColor ?? GetWeaponAccent(weapon);
 
-		SpawnShotVolley(
-			spawnOrigin, baseAngle, startAngle, spreadStep, count,
-			bulletSpeed, baseDmg, critChance, critMult, weaponColor,
-			weapon == WeaponKind.RailLance ? 6.2f : (weapon == WeaponKind.VoidGlaive ? 6.0f : 4.8f),
-			weapon == WeaponKind.ScatterNova ? 1.15f : 2.2f,
-			pierce, bounce, explosionRadius, chainCount, vampHeal, homing, cryoDuration, knockScale);
+		if (armStyle is ProstheticAttackStyle.MeleeSlash or ProstheticAttackStyle.VoltaicArcBlade)
+		{
+			ExecuteMeleeSlashAndDeflect(spawnOrigin, baseDmg, critChance, critMult, weaponColor, armStyle == ProstheticAttackStyle.VoltaicArcBlade ? 88f : 72f, chainCount);
+		}
+		else
+		{
+			float spreadStep = armStyle == ProstheticAttackStyle.ScatterShot ? 0.11f
+				: (armStyle == ProstheticAttackStyle.NeedleBurst ? 0.045f : (count > 1 ? 0.14f : 0f));
+			float startAngle = -spreadStep * (count - 1) * 0.5f;
+			float baseAngle = _aimDir.Angle();
+
+			SpawnShotVolley(
+				spawnOrigin, baseAngle, startAngle, spreadStep, count,
+				bulletSpeed, baseDmg, critChance, critMult, weaponColor,
+				armStyle is ProstheticAttackStyle.LaserBeam or ProstheticAttackStyle.RailPiercer ? 6.2f
+					: (armStyle is ProstheticAttackStyle.BouncingMortar or ProstheticAttackStyle.PlasmaBomb ? 6.8f
+					: (armStyle == ProstheticAttackStyle.NeedleBurst ? 3.5f : 4.8f)),
+				armStyle == ProstheticAttackStyle.ScatterShot ? 1.15f : 2.3f,
+				pierce, bounce, explosionRadius, chainCount, vampHeal, homing, cryoDuration, knockScale, gravityScale);
+
+			if (armStyle is ProstheticAttackStyle.LaserBeam or ProstheticAttackStyle.RailPiercer)
+			{
+				SpawnLaserBeamTrace(spawnOrigin, _aimDir, weaponColor);
+			}
+		}
 
 		if (triggerEcho)
 		{
+			float baseAngle = _aimDir.Angle();
+			float spreadStep = armStyle == ProstheticAttackStyle.ScatterShot ? 0.11f : (count > 1 ? 0.14f : 0f);
+			float startAngle = -spreadStep * (count - 1) * 0.5f;
 			SpawnShotVolley(
 				spawnOrigin - _aimDir * 8f, baseAngle + 0.04f, startAngle, spreadStep, Math.Max(1, count / 2),
 				bulletSpeed * 1.05f, baseDmg * 0.65f, critChance, critMult, new Color("#a8f9ff"),
-				4.4f, 1.8f, pierce, bounce, 0f, 0, 0f, homing, cryoDuration, 0.6f);
+				4.4f, 1.8f, pierce, bounce, 0f, 0, 0f, homing, cryoDuration, 0.6f, gravityScale);
 		}
 
+		_prostheticRig?.OnPlayerFired();
 		SoundManager.Instance?.PlayShoot();
+	}
+
+	private void ExecuteMeleeSlashAndDeflect(Vector2 origin, float baseDmg, float critChance, float critMult, Color accent, float slashRadius = 72f, int chainCount = 0)
+	{
+		if (_player is null)
+		{
+			return;
+		}
+
+		_prostheticRig?.TriggerSlashVisual(_aimDir.Angle());
+		Vector2 slashCenter = _player.GlobalPosition + _player.CollisionCenterOffset + _aimDir * 30f;
+		float rSq = slashRadius * slashRadius;
+
+		// 1) Cleave enemies in frontal arc
+		var enemies = GetTree()?.GetNodesInGroup(GroupEnemies);
+		if (enemies is not null)
+		{
+			foreach (Node node in enemies)
+			{
+				if (node is IDamageableEnemy enemy && enemy.IsAlive)
+				{
+					Vector2 toEnemy = enemy.EnemyNode.GlobalPosition - (_player.GlobalPosition + _player.CollisionCenterOffset);
+					if (toEnemy.LengthSquared() <= (slashRadius + 24f) * (slashRadius + 24f) && toEnemy.Normalized().Dot(_aimDir) > -0.2f)
+					{
+						bool isCrit = GD.Randf() < critChance;
+						float finalDmg = isCrit ? baseDmg * critMult : baseDmg;
+						enemy.TakeDamage(finalDmg, isCrit, _aimDir * 240f);
+						SoundManager.Instance?.PlayHit(isCrit);
+					}
+				}
+			}
+		}
+
+		// 2) Deflect enemy projectiles back at higher speed & damage!
+		int deflected = 0;
+		var projectiles = GetTree()?.GetNodesInGroup(GroupEnemyProjectiles);
+		if (projectiles is not null)
+		{
+			foreach (Node node in projectiles)
+			{
+				if (node is Projectile proj && IsInstanceValid(proj) && proj.GlobalPosition.DistanceSquaredTo(slashCenter) <= rSq)
+				{
+					if (proj.DeflectByPlayer(_aimDir, 1.70f, 2.5f))
+					{
+						deflected++;
+					}
+				}
+			}
+		}
+
+		if (deflected > 0)
+		{
+			SoundManager.Instance?.PlayPerfectDodge();
+			RunManager.Instance?.AddStylePoints(16f * deflected);
+			_inventory?.TriggerTacticalSlowMo(0.06f, 0.45f);
+			EventBus.Instance?.EmitWorldPopup(slashCenter + new Vector2(0f, -24f), $"PARRY x{deflected}!", new Color("#4ef29b"));
+		}
+
+		// 3) Short-range energy crescent wave projectile
+		SpawnShotVolley(
+			origin, _aimDir.Angle(), 0f, 0f, 1,
+			580f, baseDmg * 0.55f, critChance, critMult, accent,
+			6.0f, 0.38f, 2, 0, 0f, chainCount, 0f, 0f, 0f, 1.2f, 0f);
+	}
+
+	private void SpawnLaserBeamTrace(Vector2 origin, Vector2 dir, Color col)
+	{
+		Node parent = ProjectileContainer is not null && IsInstanceValid(ProjectileContainer)
+			? ProjectileContainer
+			: GetTree()?.CurrentScene ?? (Node)this;
+
+		var beam = new Line2D
+		{
+			Width = 4.5f,
+			DefaultColor = new Color(col, 0.78f),
+			ZIndex = 7
+		};
+		beam.AddPoint(origin);
+		beam.AddPoint(origin + dir * 420f);
+		parent.AddChild(beam);
+
+		Tween tw = beam.CreateTween();
+		tw.TweenProperty(beam, "modulate:a", 0f, 0.14f);
+		tw.TweenCallback(Callable.From(beam.QueueFree));
+	}
+
+	public void FireHyperSlideDarts(Vector2 origin, float facingDir)
+	{
+		if (_statSheet is null)
+		{
+			return;
+		}
+
+		float dmg = _statSheet.GetStat(StatType.BulletDamage) * 0.85f;
+		float spd = MathF.Max(680f, _statSheet.GetStat(StatType.BulletSpeed) * 1.15f);
+		float angle = facingDir >= 0f ? 0f : Mathf.Pi;
+		SpawnShotVolley(
+			origin + new Vector2(facingDir * 12f, 4f), angle, -0.06f, 0.12f, 2,
+			spd, dmg, _statSheet.GetStat(StatType.CritChance), _statSheet.GetStat(StatType.CritDamage),
+			new Color("#38f2ff"), 4.5f, 1.2f, 2, 0, 0f, 0, 0f, 0f, 0f, 0.9f, 0f);
 	}
 
 	private void SpawnShotVolley(
@@ -370,7 +548,8 @@ public partial class PlayerWeapon : Node2D
 		float vampHeal,
 		float homing,
 		float cryoDuration,
-		float knockScale)
+		float knockScale,
+		float gravityScale = 0f)
 	{
 		if (_player is null)
 		{
@@ -405,7 +584,8 @@ public partial class PlayerWeapon : Node2D
 				lifestealVitality: vampHeal,
 				homingStrength: homing,
 				cryoDuration: cryoDuration,
-				knockbackScale: knockScale);
+				knockbackScale: knockScale,
+				gravityScale: gravityScale);
 
 			parent.AddChild(proj);
 			EventBus.Instance?.EmitProjectileFired(proj);
@@ -561,20 +741,25 @@ public partial class PlayerWeapon : Node2D
 			return;
 		}
 
+		ProstheticData? arm = _prostheticRig?.GetEquipped(ProstheticSlot.Arm);
 		WeaponKind weapon = RunManager.Instance?.ActiveWeapon ?? WeaponKind.PulseCarbine;
-		Color accent = GetWeaponAccent(weapon);
+		Color accent = arm?.AccentColor ?? GetWeaponAccent(weapon);
 		float barrelLength = weapon == WeaponKind.RailLance ? 25f : (weapon == WeaponKind.ScatterNova ? 17f : 20f);
-		float barrelWidth = weapon == WeaponKind.ScatterNova ? 3.5f : (weapon == WeaponKind.RailLance ? 2.6f : 2.2f);
 
-		Vector2 muzzleStart = _aimDir * (10f - _recoilOffset * 0.5f);
 		Vector2 muzzleTip = _aimDir * (barrelLength - _recoilOffset * 0.5f);
-		Vector2 perp = new(-_aimDir.Y, _aimDir.X);
 
 		// Tactical laser sight
 		DrawLine(muzzleTip, muzzleTip + _aimDir * (weapon == WeaponKind.RailLance ? 140f : 72f), new Color(accent, 0.22f), 1f);
-		DrawLine(muzzleStart, muzzleTip, new Color("#1c2433"), 6.5f);
-		DrawLine(muzzleStart, muzzleTip, accent, barrelWidth);
-		DrawCircle(muzzleTip + perp * 0.1f, _recoilOffset > 3.5f ? 5.2f : 2.4f, _recoilOffset > 3.5f ? accent : Colors.White);
+
+		if (arm is null)
+		{
+			float barrelWidth = weapon == WeaponKind.ScatterNova ? 3.5f : (weapon == WeaponKind.RailLance ? 2.6f : 2.2f);
+			Vector2 muzzleStart = _aimDir * (10f - _recoilOffset * 0.5f);
+			Vector2 perp = new(-_aimDir.Y, _aimDir.X);
+			DrawLine(muzzleStart, muzzleTip, new Color("#1c2433"), 6.5f);
+			DrawLine(muzzleStart, muzzleTip, accent, barrelWidth);
+			DrawCircle(muzzleTip + perp * 0.1f, _recoilOffset > 3.5f ? 5.2f : 2.4f, _recoilOffset > 3.5f ? accent : Colors.White);
+		}
 
 		// Orbital Satellites
 		int satCount = GetOrbitalSatelliteCount();

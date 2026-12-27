@@ -4,6 +4,7 @@ using CarmineGame.Autoload;
 using CarmineGame.Combat;
 using CarmineGame.Components;
 using CarmineGame.Resources;
+using CarmineGame.Visuals;
 using Godot;
 
 public partial class CharacterBody2d : CharacterBody2D
@@ -121,6 +122,7 @@ public partial class CharacterBody2d : CharacterBody2D
 	private static readonly StringName ActionJump = new("jump");
 	private static readonly StringName ActionDash = new("dash");
 	private static readonly StringName ActionSprint = new("sprint");
+	private static readonly StringName ActionTimeDilation = new("time_dilation");
 
 	private static readonly NodePath VitalityComponentPath = new("VitalityComponent");
 	private static readonly NodePath StatSheetPath = new("StatSheet");
@@ -137,7 +139,11 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private VitalityComponent? _vitalityComponent;
 	private StatSheet? _statSheet;
+	private InventoryComponent? _inventory;
 	private PlayerWeapon? _weapon;
+	private ProstheticRig? _prostheticRig;
+	private PlayerVisualRig? _visualRig;
+	private CharacterArchetype _archetype = CharacterArchetype.Get(CharacterId.Vector);
 	private Camera2D? _camera;
 	private AnimatedSprite2D? _sprite;
 	private CollisionShape2D? _collisionShape;
@@ -162,6 +168,8 @@ public partial class CharacterBody2d : CharacterBody2D
 	private float _perfectDodgeCooldown;
 	private ulong _lastDodgedSourceId;
 	private float _kineticShieldTimer;
+	private bool _dodgeCritBuffActive;
+	private float _hyperSlideShotCooldown;
 
 	private Vector2 _baseVisualScale = Vector2.One;
 	private Vector2 _baseVisualPosition = Vector2.Zero;
@@ -235,6 +243,10 @@ public partial class CharacterBody2d : CharacterBody2D
 	public bool IsWallSliding => _isWallSliding;
 	public bool IsGrabbingLedge => _isGrabbingLedge || _isClimbingLedge;
 	public PlayerWeapon? Weapon => _weapon;
+	public ProstheticRig? Prosthetics => _prostheticRig;
+	public InventoryComponent? Inventory => _inventory;
+	public PlayerVisualRig? VisualRig => _visualRig;
+	public CharacterArchetype ActiveArchetype => _archetype;
 	public bool IsDashing => _dashTimer > 0f || _isOverdriveDashing;
 	public bool IsInvulnerable => _dashTimer > 0f || _isOverdriveDashing || _postDashGraceTimer > 0f;
 	public bool IsDead => _isDead;
@@ -249,6 +261,18 @@ public partial class CharacterBody2d : CharacterBody2D
 	public float DashChargeProgress => _currentDashCharges >= EffectiveMaxDashCharges
 	? 1.0f
 	: 1.0f - Mathf.Clamp(_dashChargeTimer / Mathf.Max(0.01f, EffectiveDashCooldown), 0f, 1f);
+	public bool HasKineticShieldReady => RunManager.Instance?.HasRelic("kinetic_shield") == true && _kineticShieldTimer <= 0f;
+
+	public bool ConsumeDodgeCritBuff()
+	{
+		if (!_dodgeCritBuffActive)
+		{
+			return false;
+		}
+
+		_dodgeCritBuffActive = false;
+		return true;
+	}
 
 	private int EffectiveMaxJumps
 	{
@@ -265,10 +289,11 @@ public partial class CharacterBody2d : CharacterBody2D
 	{
 		get
 		{
+			int baseCharges = _archetype.BaseDashCharges > 0 ? _archetype.BaseDashCharges : MaxDashCharges;
 			int bonus = _statSheet is not null && IsInstanceValid(_statSheet)
 				? Mathf.RoundToInt(_statSheet.GetStat(StatType.ExtraDashCharges))
 				: 0;
-			return Mathf.Max(1, MaxDashCharges + bonus);
+			return Mathf.Max(1, baseCharges + bonus);
 		}
 	}
 
@@ -290,13 +315,14 @@ public partial class CharacterBody2d : CharacterBody2D
 	{
 		get
 		{
+			float styleMult = RunManager.Instance?.StyleDashCooldownMultiplier ?? 1.0f;
 			if (_statSheet is null || !IsInstanceValid(_statSheet))
 			{
-				return DashChargeCooldown;
+				return DashChargeCooldown * _archetype.DashCooldownScale * styleMult;
 			}
 
 			float baseCd = MathF.Max(0.05f, _statSheet.GetBaseStat(StatType.DashCooldown));
-			return Mathf.Clamp(DashChargeCooldown * (_statSheet.GetStat(StatType.DashCooldown) / baseCd), 0.25f, 5.0f);
+			return Mathf.Clamp(DashChargeCooldown * _archetype.DashCooldownScale * styleMult * (_statSheet.GetStat(StatType.DashCooldown) / baseCd), 0.25f, 5.0f);
 		}
 	}
 
@@ -317,6 +343,9 @@ public partial class CharacterBody2d : CharacterBody2D
 			_statSheet.OnStatChanged += HandleStatChanged;
 		}
 
+		_archetype = CharacterArchetype.Get(RunManager.Instance?.ActiveCharacter ?? CharacterId.Vector);
+		ApplyArchetypeStats();
+
 		_jumpsRemaining = EffectiveMaxJumps;
 		_currentDashCharges = EffectiveMaxDashCharges;
 
@@ -330,16 +359,84 @@ public partial class CharacterBody2d : CharacterBody2D
 			GD.PushWarning($"{nameof(CharacterBody2d)} on '{Name}' could not find child {nameof(VitalityComponent)}.");
 		}
 
+		if (EventBus.Instance is not null)
+		{
+			EventBus.Instance.OnPlayerDamaged += HandlePlayerDamagedVisual;
+		}
+
 		InitializeCollisionShape();
 		InitializeVisualNodes();
 		CreateTopScreenHud();
 
+		_visualRig = new PlayerVisualRig
+		{
+			Name = "PlayerVisualRig",
+			Position = _baseCollisionPosition,
+			ZIndex = 2
+		};
+		AddChild(_visualRig);
+		_visualRig.ApplyArchetypeColors(_archetype);
+
+		_prostheticRig = new ProstheticRig { Name = "ProstheticRig", Position = _baseCollisionPosition, ZIndex = 4 };
+		AddChild(_prostheticRig);
+		_prostheticRig.BindVisualRig(_visualRig);
+
+		_inventory = new InventoryComponent { Name = "InventoryComponent" };
+		AddChild(_inventory);
+		_inventory.BindProstheticRig(_prostheticRig);
+
 		_weapon = new PlayerWeapon { Name = "PlayerWeapon" };
 		AddChild(_weapon);
+
+		// Equip archetype starting prosthetics
+		for (int i = 0; i < _archetype.StartingProsthetics.Count; i++)
+		{
+			ProstheticData? pData = ProstheticCatalog.GetById(_archetype.StartingProsthetics[i]);
+			if (pData is not null)
+			{
+				_prostheticRig.EquipProsthetic(pData, announce: false);
+			}
+		}
 
 		if (ManageCamera)
 		{
 			EnsureCamera();
+		}
+	}
+
+	private void ApplyArchetypeStats()
+	{
+		if (_statSheet is null || !IsInstanceValid(_statSheet))
+		{
+			return;
+		}
+
+		_statSheet.SetBaseStat(StatType.MaxVitality, _archetype.MaxVitality);
+		_statSheet.SetBaseStat(StatType.VitalityDecayRate, _archetype.VitalityDecayRate);
+		_statSheet.SetBaseStat(StatType.VitalityGainKill, _archetype.VitalityGainKill);
+		_statSheet.SetBaseStat(StatType.VitalityGainDodge, _archetype.VitalityGainDodge);
+
+		var archSrc = new StringName("archetype_passive");
+		_statSheet.RemoveModifiersBySource(archSrc);
+
+		if (!Mathf.IsEqualApprox(_archetype.MoveSpeedScale, 1.0f))
+		{
+			_statSheet.AddModifier(new StatModifier(StatType.MoveSpeed, ModifierOperation.Multiply, _archetype.MoveSpeedScale, archSrc));
+		}
+
+		if (!Mathf.IsEqualApprox(_archetype.DamageTakenMultiplier, 1.0f))
+		{
+			_statSheet.AddModifier(new StatModifier(StatType.DamageTakenMultiplier, ModifierOperation.Multiply, _archetype.DamageTakenMultiplier, archSrc));
+		}
+
+		if (!Mathf.IsEqualApprox(_archetype.DamageScale, 1.0f))
+		{
+			_statSheet.AddModifier(new StatModifier(StatType.BulletDamage, ModifierOperation.Multiply, _archetype.DamageScale, archSrc));
+		}
+
+		if (!Mathf.IsEqualApprox(_archetype.FireRateScale, 1.0f))
+		{
+			_statSheet.AddModifier(new StatModifier(StatType.FireRate, ModifierOperation.Multiply, _archetype.FireRateScale, archSrc));
 		}
 	}
 
@@ -348,6 +445,11 @@ public partial class CharacterBody2d : CharacterBody2D
 		if (_vitalityComponent is not null && IsInstanceValid(_vitalityComponent))
 		{
 			_vitalityComponent.OnVitalityDepleted -= HandleDeath;
+		}
+
+		if (EventBus.Instance is not null)
+		{
+			EventBus.Instance.OnPlayerDamaged -= HandlePlayerDamagedVisual;
 		}
 
 		if (_statSheet is not null && IsInstanceValid(_statSheet))
@@ -376,6 +478,11 @@ public partial class CharacterBody2d : CharacterBody2D
 		{
 			_weapon.ProjectileContainer = container;
 		}
+
+		if (_prostheticRig is not null && IsInstanceValid(_prostheticRig))
+		{
+			_prostheticRig.ProjectileContainer = container;
+		}
 	}
 
 	public void NotifyPerfectDodge(Vector2 pos, ulong sourceId)
@@ -385,12 +492,17 @@ public partial class CharacterBody2d : CharacterBody2D
 			return;
 		}
 
-		_perfectDodgeCooldown = 0.38f;
+		_perfectDodgeCooldown = 0.36f;
 		_lastDodgedSourceId = sourceId;
+		_dodgeCritBuffActive = true;
 
 		EventBus.Instance?.EmitPerfectDodgePerformed(pos);
 		SoundManager.Instance?.PlayPerfectDodge();
 		EventBus.Instance?.EmitWorldPopup(GlobalPosition + _baseCollisionPosition + new Vector2(0f, -34f), "SCHIVATA PERFETTA!", new Color("#4ef29b"));
+
+		// Brief tactical slow-mo + expanding wave ring
+		_inventory?.TriggerTacticalSlowMo(0.10f, 0.50f);
+		_weapon?.TriggerDashShockwave(GlobalPosition + _baseCollisionPosition, 85f, 0f);
 
 		if (RunManager.Instance is not null && RunManager.Instance.HasRelic("temporal_parry"))
 		{
@@ -546,6 +658,16 @@ public partial class CharacterBody2d : CharacterBody2D
 		}
 
 		float dt = (float)delta;
+		if (_archetype.HasTimeDilationAbility && IsTimeDilationPressed())
+		{
+			if (_vitalityComponent is not null && _vitalityComponent.CurrentVitality > 6f && RunManager.Instance?.TryActivateTimeDilation() == true)
+			{
+				_vitalityComponent.ModifyVitality(-4.0f);
+				_weapon?.TriggerDashShockwave(GlobalPosition + _baseCollisionPosition, 160f, 0f);
+				EventBus.Instance?.EmitWorldPopup(GlobalPosition + _baseCollisionPosition + new Vector2(0f, -44f), "STASI TEMPORALE (-4s)!", new Color("#7cf7ff"));
+			}
+		}
+
 		Vector2 velocity = Velocity;
 		bool onFloor = IsOnFloor();
 		int maxJumps = EffectiveMaxJumps;
@@ -558,6 +680,11 @@ public partial class CharacterBody2d : CharacterBody2D
 		if (_kineticShieldTimer > 0f)
 		{
 			_kineticShieldTimer = MathF.Max(0f, _kineticShieldTimer - dt);
+		}
+
+		if (_hyperSlideShotCooldown > 0f)
+		{
+			_hyperSlideShotCooldown = MathF.Max(0f, _hyperSlideShotCooldown - dt);
 		}
 
 		UpdatePlatformModifiers(dt, onFloor);
@@ -635,6 +762,18 @@ public partial class CharacterBody2d : CharacterBody2D
 			{
 				int stacks = RunManager.Instance.GetRelicStacks("aftershock_slam");
 				_weapon?.TriggerDashShockwave(GlobalPosition + _baseCollisionPosition, 140f, 26f * stacks);
+			}
+
+			if (_archetype.SeismicLandingDamage > 0f && _lastAirVerticalVelocity > 520f)
+			{
+				float dmgScale = _statSheet is not null && IsInstanceValid(_statSheet)
+					? _statSheet.GetStat(StatType.BulletDamage) / 14f
+					: 1f;
+				_weapon?.TriggerDashShockwave(
+					GlobalPosition + _baseCollisionPosition + new Vector2(0f, 18f),
+					_archetype.SeismicLandingRadius,
+					_archetype.SeismicLandingDamage * dmgScale);
+				SoundManager.Instance?.PlayExplosion();
 			}
 
 			_wasFastFalling = false;
@@ -833,6 +972,10 @@ public partial class CharacterBody2d : CharacterBody2D
 				}
 
 				float currentMaxFall = isDownPressed ? FastFallMaxSpeed : MaxFallSpeed;
+				if (!isDownPressed && _prostheticRig is not null && _prostheticRig.IsGlideActive(onFloor, velocity.Y, Input.IsActionPressed(ActionJump)))
+				{
+					currentMaxFall = 115f;
+				}
 				if (velocity.Y > currentMaxFall)
 				{
 					velocity.Y = currentMaxFall;
@@ -959,6 +1102,12 @@ public partial class CharacterBody2d : CharacterBody2D
 				{
 					SpawnAfterimage(SlideTint, SlideAfterimageAlpha, SlideAfterimageFadeDuration);
 					_slideGhostTimer = SlideAfterimageInterval;
+				}
+
+				if (_inventory is not null && _inventory.HasHyperSlide && _hyperSlideShotCooldown <= 0f)
+				{
+					_hyperSlideShotCooldown = 0.24f;
+					_weapon?.FireHyperSlideDarts(GlobalPosition + _baseCollisionPosition, _facingDirection);
 				}
 			}
 			else
@@ -1693,6 +1842,7 @@ public partial class CharacterBody2d : CharacterBody2D
 			_isSliding = true;
 			_slideTimer = SlideMaxDuration;
 			_slideGhostTimer = 0f;
+			_prostheticRig?.OnPlayerSlide(GlobalPosition + _baseCollisionPosition);
 			_squashStretch = (HasSlideAnimation || HasCrouchAnimation)
 			? new Vector2(1.06f, 0.97f)
 			: new Vector2(1.16f, 0.90f);
@@ -1768,6 +1918,15 @@ public partial class CharacterBody2d : CharacterBody2D
 		return spaceState.IntersectShape(_standUpQuery, 1).Count == 0;
 	}
 
+	private static bool IsTimeDilationPressed()
+	{
+		if (InputMap.HasAction(ActionTimeDilation) && Input.IsActionJustPressed(ActionTimeDilation))
+		{
+			return true;
+		}
+		return Input.IsKeyPressed(Key.C) || Input.IsMouseButtonPressed(MouseButton.Right);
+	}
+
 	private static bool IsCrouchPressed()
 	{
 		if (InputMap.HasAction(ActionCrouch) && Input.IsActionPressed(ActionCrouch))
@@ -1785,6 +1944,8 @@ public partial class CharacterBody2d : CharacterBody2D
 			return;
 		}
 
+		// Replace legacy sprite rendering with procedural minimal PlayerVisualRig
+		_sprite.Visible = false;
 		_baseVisualModulate = _sprite.Modulate;
 		_baseVisualScale = new Vector2(Mathf.Abs(_sprite.Scale.X), Mathf.Abs(_sprite.Scale.Y));
 		_baseVisualPosition = _sprite.Position;
@@ -1828,8 +1989,14 @@ public partial class CharacterBody2d : CharacterBody2D
 			_weapon?.FireCounterBolts(GlobalPosition + _baseCollisionPosition, 2 + stacks);
 		}
 
+		_prostheticRig?.OnPlayerDash(GlobalPosition + _baseCollisionPosition, _facingDirection);
+		if (asCrouchDash && _inventory is not null && _inventory.HasHyperSlide)
+		{
+			_weapon?.FireHyperSlideDarts(GlobalPosition + _baseCollisionPosition, _facingDirection);
+		}
+
 		_isCrouchDashing = asCrouchDash;
-		_dashTimer = asCrouchDash ? CrouchDashDuration : DashDuration;
+		_dashTimer = asCrouchDash ? CrouchDashDuration * _archetype.SlideBonusMultiplier : DashDuration;
 		_postDashGraceTimer = 0f;
 		_ghostSpawnTimer = 0f;
 
@@ -1900,7 +2067,7 @@ public partial class CharacterBody2d : CharacterBody2D
 	{
 		_isCrouchDashing = false;
 		_isOverdriveDashing = false;
-		_postDashGraceTimer = PostDashInvulnerabilityGrace;
+		_postDashGraceTimer = PostDashInvulnerabilityGrace + _archetype.ExtraDodgeGraceSeconds;
 		if (onFloor)
 		{
 			_dashJumpWindowTimer = 0.09f;
@@ -2052,12 +2219,42 @@ public partial class CharacterBody2d : CharacterBody2D
 	private void SpawnAfterimage(Color tint, float alpha, float fadeDuration)
 	{
 		Node? parent = GetParent();
-		if (parent is null || _sprite is null)
+		if (parent is null)
 		{
 			return;
 		}
 
-		var ghost = new AnimatedSprite2D
+		if (_visualRig is not null && IsInstanceValid(_visualRig))
+		{
+			var ghost = new Node2D
+			{
+				Position = ToGlobal(_baseCollisionPosition),
+				Scale = _squashStretch,
+				ZIndex = ZIndex - 1,
+				Modulate = new Color(tint.R, tint.G, tint.B, alpha)
+			};
+			float dir = _facingDirection;
+			bool crouch = _isCrouching;
+			ghost.Draw += () =>
+			{
+				float h = crouch ? 26f : 44f;
+				float top = crouch ? 2f : -18f;
+				ghost.DrawRect(new Rect2(-7f, top, 14f, h), Colors.White);
+				ghost.DrawLine(new Vector2(0f, top + 6f), new Vector2(-dir * 16f, top + 10f), Colors.White, 3.5f);
+			};
+			parent.AddChild(ghost);
+			Tween tw = ghost.CreateTween();
+			tw.TweenProperty(ghost, ModulateAlphaPath, 0.0f, fadeDuration);
+			tw.TweenCallback(Callable.From(ghost.QueueFree));
+			return;
+		}
+
+		if (_sprite is null)
+		{
+			return;
+		}
+
+		var spriteGhost = new AnimatedSprite2D
 		{
 			SpriteFrames = _sprite.SpriteFrames,
 			Animation = _sprite.Animation,
@@ -2072,15 +2269,15 @@ public partial class CharacterBody2d : CharacterBody2D
 			Modulate = new Color(tint.R, tint.G, tint.B, alpha)
 		};
 
-		parent.AddChild(ghost);
-		parent.MoveChild(ghost, GetIndex());
-		ghost.GlobalPosition = _sprite.GlobalPosition;
-		ghost.GlobalRotation = _sprite.GlobalRotation;
-		ghost.GlobalScale = _sprite.GlobalScale;
+		parent.AddChild(spriteGhost);
+		parent.MoveChild(spriteGhost, GetIndex());
+		spriteGhost.GlobalPosition = _sprite.GlobalPosition;
+		spriteGhost.GlobalRotation = _sprite.GlobalRotation;
+		spriteGhost.GlobalScale = _sprite.GlobalScale;
 
-		Tween tween = ghost.CreateTween();
-		tween.TweenProperty(ghost, ModulateAlphaPath, 0.0f, fadeDuration);
-		tween.TweenCallback(Callable.From(ghost.QueueFree));
+		Tween spriteTween = spriteGhost.CreateTween();
+		spriteTween.TweenProperty(spriteGhost, ModulateAlphaPath, 0.0f, fadeDuration);
+		spriteTween.TweenCallback(Callable.From(spriteGhost.QueueFree));
 	}
 
 	private void UpdateRunTrail(bool onFloor)
@@ -2192,6 +2389,70 @@ public partial class CharacterBody2d : CharacterBody2D
 
 	private void UpdateVisualAnimation(float inputX)
 	{
+		if (_visualRig is not null && IsInstanceValid(_visualRig))
+		{
+			RigPoseState pose;
+			if (IsGrabbingLedge)
+			{
+				pose = RigPoseState.LedgeGrab;
+			}
+			else if (IsDashing)
+			{
+				pose = RigPoseState.Dash;
+			}
+			else if (_isWallSliding)
+			{
+				pose = RigPoseState.WallSlide;
+			}
+			else if (!IsOnFloor())
+			{
+				pose = Velocity.Y < 0f ? RigPoseState.Jump : RigPoseState.Fall;
+			}
+			else if (_isSliding)
+			{
+				pose = RigPoseState.Slide;
+			}
+			else if (_isCrouching)
+			{
+				pose = RigPoseState.Crouch;
+			}
+			else if (Mathf.Abs(inputX) > 0.01f || Mathf.Abs(Velocity.X) > 10.0f)
+			{
+				pose = RigPoseState.Run;
+			}
+			else
+			{
+				pose = RigPoseState.Idle;
+			}
+
+			float vitRatio = _vitalityComponent is not null && _statSheet is not null && IsInstanceValid(_statSheet)
+				? Mathf.Clamp(_vitalityComponent.CurrentVitality / MathF.Max(1f, _statSheet.GetStat(StatType.MaxVitality)), 0f, 1f)
+				: 1f;
+			float burstRatio = _weapon is not null && IsInstanceValid(_weapon)
+				? 1f - Mathf.Clamp(_weapon.ChronoBurstRemaining / 9.5f, 0f, 1f)
+				: 1f;
+			int styleIdx = (int)(RunManager.Instance?.CurrentStyleRank ?? StyleRank.D);
+			float aimAngle = _weapon is not null && IsInstanceValid(_weapon)
+				? _weapon.AimDirection.Angle()
+				: (_facingDirection >= 0f ? 0f : Mathf.Pi);
+
+			_visualRig.UpdateRigState(
+				(float)GetPhysicsProcessDeltaTime(),
+				pose,
+				_facingDirection,
+				aimAngle,
+				Velocity,
+				_squashStretch,
+				vitRatio,
+				_currentDashCharges,
+				EffectiveMaxDashCharges,
+				DashChargeProgress,
+				burstRatio,
+				styleIdx,
+				IsInvulnerable,
+				HasKineticShieldReady);
+		}
+
 		if (_sprite?.SpriteFrames is null)
 		{
 			return;
@@ -2275,6 +2536,11 @@ public partial class CharacterBody2d : CharacterBody2D
 		);
 	}
 
+	private void HandlePlayerDamagedVisual(float _amount, Node2D? _source)
+	{
+		_visualRig?.TriggerDamageFlash();
+	}
+
 	private void HandleDeath()
 	{
 		if (_isDead)
@@ -2283,6 +2549,7 @@ public partial class CharacterBody2d : CharacterBody2D
 		}
 
 		_isDead = true;
+		_visualRig?.TriggerDeathDissolve();
 		_jumpsRemaining = 0;
 		_dashTimer = 0f;
 		_postDashGraceTimer = 0f;

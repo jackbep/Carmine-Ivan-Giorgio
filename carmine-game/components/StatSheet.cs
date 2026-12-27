@@ -389,8 +389,8 @@ public partial class StatSheet : Node
 		float[] stats = new float[StatCount];
 		stats[(int)StatType.MaxVitality] = 100.0f;
 		stats[(int)StatType.VitalityDecayRate] = 1.0f;
-		stats[(int)StatType.VitalityGainKill] = 12.0f;
-		stats[(int)StatType.VitalityGainDodge] = 18.0f;
+		stats[(int)StatType.VitalityGainKill] = 1.5f;
+		stats[(int)StatType.VitalityGainDodge] = 14.0f;
 		stats[(int)StatType.MoveSpeed] = 200.0f;
 		stats[(int)StatType.SprintMultiplier] = 1.4f;
 		stats[(int)StatType.DashCooldown] = 0.65f;

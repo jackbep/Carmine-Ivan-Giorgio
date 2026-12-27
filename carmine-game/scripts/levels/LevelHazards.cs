@@ -21,12 +21,14 @@ public partial class LevelGenerator
     private enum BiomeTwist
     {
         None,
-        LowGravity,       // 01_obsidian_cyan: salti fluttuanti
-        Overdrive,        // 02_graphite_mint: velocita' aumentata
-        MeteorStorm,      // 03_void_amber: pioggia di meteore garantita
-        GravityAnomalies, // 04_monolith_violet: vortici gravitazionali frequenti
-        CrimsonGauntlet,  // 05_crimson_deathrun: trappole accelerate + meteore
-        Headwind          // 06_inverse_violet: vento contrario
+        LowGravity,       // 01_obsidian_cyan: salti fluttuanti (Ghiaccio Monolitico)
+        Overdrive,        // 02_graphite_mint: velocita' aumentata (Foresta Vettoriale)
+        MeteorStorm,      // 03_void_amber: pioggia di meteore (Fornace d'Ambra)
+        GravityAnomalies, // 04_monolith_violet: vortici gravitazionali (Abisso Astrale)
+        CrimsonGauntlet,  // 05_crimson_deathrun: trappole accelerate + nemici Élite (Ossido Cremisi)
+        Headwind,         // 06_inverse_violet: vento contrario (Settore Sintetico)
+        HeavyGravity,     // Gravità pesante + danno potenziato
+        SlideProtocol     // Protocollo Scivolata: alta velocità in scivolata
     }
 
     private sealed class PendulumHazard
@@ -161,8 +163,10 @@ public partial class LevelGenerator
             BiomeTwist.Overdrive => "MUTATORE: SOVRALIMENTAZIONE (+22% VEL)",
             BiomeTwist.MeteorStorm => "MUTATORE: TEMPESTA DI METEORE",
             BiomeTwist.GravityAnomalies => "MUTATORE: ANOMALIE GRAVITAZIONALI",
-            BiomeTwist.CrimsonGauntlet => "MUTATORE: FURIA CREMISI",
-            BiomeTwist.Headwind => "MUTATORE: VENTO CONTRARIO",
+            BiomeTwist.CrimsonGauntlet => "MUTATORE: FURIA CREMISI (+ÉLITE)",
+            BiomeTwist.Headwind => "MUTATORE: VENTO LATERALE",
+            BiomeTwist.HeavyGravity => "MUTATORE: GRAVITÀ PESANTE",
+            BiomeTwist.SlideProtocol => "MUTATORE: PROTOCOLLO SCIVOLATA",
             _ => string.Empty
         };
     }
@@ -179,7 +183,11 @@ public partial class LevelGenerator
             case BiomeTwist.LowGravity:
                 playerBody.SetLevelPhysicsModifiers(0.72f, 0f);
                 break;
+            case BiomeTwist.HeavyGravity:
+                playerBody.SetLevelPhysicsModifiers(1.24f, 0f);
+                break;
             case BiomeTwist.Overdrive:
+            case BiomeTwist.SlideProtocol:
                 playerBody.SetLevelPhysicsModifiers(1.0f, 0f);
                 playerBody.ApplySpeedBoost(1.22f, 9999f);
                 break;
@@ -226,8 +234,8 @@ public partial class LevelGenerator
 
     private bool TrySpawnExtraObstacle(float platX, float platY, float width, bool isDeathRun, bool isLowerRoute, float dir, ref Xorshift64 rng)
     {
-        float bonusChance = _activeTwist is BiomeTwist.GravityAnomalies or BiomeTwist.CrimsonGauntlet ? 0.08f : 0f;
-        float chance = Mathf.Clamp(0.28f + 0.02f * _levelNumber + (isDeathRun ? 0.10f : 0f) + (isLowerRoute ? 0.04f : 0f) + bonusChance, 0f, 0.56f);
+        float bonusChance = _activeTwist is BiomeTwist.GravityAnomalies or BiomeTwist.CrimsonGauntlet ? 0.06f : 0f;
+        float chance = Mathf.Clamp(0.24f + 0.015f * _levelNumber + (isDeathRun ? 0.10f : 0f) + (isLowerRoute ? 0.04f : 0f) + bonusChance, 0f, 0.42f);
         if (rng.NextFloat() >= chance)
         {
             return false;

@@ -8,7 +8,10 @@ public enum ShrineKind
 	RelicChest,
 	VoidMerchant,
 	WeaponPedestal,
-	ChronoFountain
+	ChronoFountain,
+	PactAltar,
+	ProstheticPedestal,
+	LoreTerminal
 }
 
 /// <summary>
@@ -45,6 +48,9 @@ public partial class RelicChest : Area2D
 				ShrineKind.VoidMerchant => "E • MERCANTE DEL VUOTO",
 				ShrineKind.WeaponPedestal => "E • ARMERIA DEL VUOTO",
 				ShrineKind.ChronoFountain => "E • FONTANA CRONO (+30s)",
+				ShrineKind.PactAltar => "E • ALTARE DEL PATTO (-18% VITALITÀ)",
+				ShrineKind.ProstheticPedestal => "E • INNESTO PROTESICO (1 SU 2)",
+				ShrineKind.LoreTerminal => "E • TERMINALE ARCHIVIO",
 				_ => "E • APRI RELIQUIA"
 			},
 			Position = new Vector2(-115f, -48f),
@@ -115,6 +121,9 @@ public partial class RelicChest : Area2D
 			ShrineKind.VoidMerchant => new Color("#b88cff"),
 			ShrineKind.WeaponPedestal => new Color("#38f2ff"),
 			ShrineKind.ChronoFountain => new Color("#4ef29b"),
+			ShrineKind.PactAltar => new Color("#ff3b5c"),
+			ShrineKind.ProstheticPedestal => new Color("#ff8c38"),
+			ShrineKind.LoreTerminal => new Color("#94a3b8"),
 			_ => new Color("#ffbe3b")
 		};
 		if (_consumed)
@@ -148,6 +157,37 @@ public partial class RelicChest : Area2D
 			{
 				DrawArc(new Vector2(0f, -16f + bob), 9f, 0f, Mathf.Tau, 20, accent, 2f);
 				DrawCircle(new Vector2(0f, -16f + bob), 4f, Colors.White);
+			}
+		}
+		else if (_kind == ShrineKind.PactAltar)
+		{
+			DrawRect(new Rect2(-18f, -4f, 36f, 16f), new Color("#1c0a12"));
+			DrawRect(new Rect2(-18f, -4f, 36f, 16f), accent, false, 2f);
+			if (!_consumed)
+			{
+				DrawLine(new Vector2(0f, -26f + bob), new Vector2(8f, -15f + bob), accent, 2.2f);
+				DrawLine(new Vector2(8f, -15f + bob), new Vector2(0f, -6f + bob), accent, 2.2f);
+				DrawLine(new Vector2(0f, -6f + bob), new Vector2(-8f, -15f + bob), accent, 2.2f);
+				DrawLine(new Vector2(-8f, -15f + bob), new Vector2(0f, -26f + bob), accent, 2.2f);
+			}
+		}
+		else if (_kind == ShrineKind.ProstheticPedestal)
+		{
+			DrawRect(new Rect2(-16f, -6f, 32f, 18f), new Color("#1a1410"));
+			DrawRect(new Rect2(-16f, -6f, 32f, 18f), accent, false, 2f);
+			if (!_consumed)
+			{
+				DrawArc(new Vector2(0f, -17f + bob), 8f, 0f, Mathf.Tau, 6, accent, 2f);
+				DrawCircle(new Vector2(0f, -17f + bob), 3f, Colors.White);
+			}
+		}
+		else if (_kind == ShrineKind.LoreTerminal)
+		{
+			DrawRect(new Rect2(-12f, -20f, 24f, 32f), new Color("#111622"));
+			DrawRect(new Rect2(-12f, -20f, 24f, 32f), accent, false, 1.8f);
+			if (!_consumed)
+			{
+				DrawRect(new Rect2(-8f, -16f, 16f, 9f), new Color("#38f2ff", 0.7f));
 			}
 		}
 		else

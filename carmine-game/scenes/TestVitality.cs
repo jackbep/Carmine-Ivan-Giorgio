@@ -18,6 +18,7 @@ public partial class TestVitality : Node2D
 	private ColorRect? _vignetteBottom;
 	private ColorRect? _vignetteLeft;
 	private ColorRect? _vignetteRight;
+	private ColorRect? _stasisTint;
 	private StyleBoxFlat? _barFillStyle;
 	private int _lastDisplayedPercent = -1;
 	private float _lowTimePulse;
@@ -106,6 +107,14 @@ public partial class TestVitality : Node2D
 
 	public override void _Process(double delta)
 	{
+		if (_stasisTint is not null && IsInstanceValid(_stasisTint))
+		{
+			bool stasis = RunManager.Instance?.IsTimeDilationActive == true;
+			float targetA = stasis ? 0.14f : 0f;
+			Color c = _stasisTint.Color;
+			_stasisTint.Color = new Color(c.R, c.G, c.B, Mathf.Lerp(c.A, targetA, Mathf.Clamp((float)delta * 10f, 0f, 1f)));
+		}
+
 		if (!_isLowVitality)
 		{
 			return;
@@ -134,6 +143,16 @@ public partial class TestVitality : Node2D
 		hud.AddChild(_vignetteBottom);
 		hud.AddChild(_vignetteLeft);
 		hud.AddChild(_vignetteRight);
+
+		_stasisTint = new ColorRect
+		{
+			AnchorRight = 1f,
+			AnchorBottom = 1f,
+			Color = new Color(0.45f, 0.92f, 1.0f, 0f),
+			MouseFilter = Control.MouseFilterEnum.Ignore
+		};
+		hud.AddChild(_stasisTint);
+		AddChild(new CarmineGame.UI.CustomCrosshair());
 	}
 
 	private void SetVignetteAlpha(float alpha)
@@ -154,6 +173,7 @@ public partial class TestVitality : Node2D
 
 		_progressBar.MaxValue = maximum;
 		_progressBar.Value = current;
+		SoundManager.Instance?.UpdateVitalityRatio(maximum > 0f ? current / maximum : 1f);
 
 		bool low = current > 0.0f && current <= 22.0f;
 		if (_isLowVitality != low)

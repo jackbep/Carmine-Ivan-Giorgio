@@ -27,7 +27,9 @@ public partial class LevelGenerator : Node2D
 		ContinuousRun,
 		BossArena,
 		CombatArena,
-		Sanctuary
+		Sanctuary,
+		TreasureRoom,
+		MerchantRoom
 	}
 
 	private readonly record struct MinimalPalette(
@@ -195,10 +197,12 @@ public partial class LevelGenerator : Node2D
 
 	private static readonly MinimalPalette[] Palettes =
 	{
-		new("OBSIDIAN // CYAN", new Color("#090b0f"), new Color(1f, 1f, 1f, 0.032f), new Color("#141923"), new Color("#263042"), new Color("#38f2ff"), new Color("#ff3b5c"), "01_obsidian_cyan"),
-		new("GRAPHITE // MINT", new Color("#0a0d0c"), new Color(1f, 1f, 1f, 0.032f), new Color("#131b18"), new Color("#23332d"), new Color("#4ef29b"), new Color("#ff4757"), "02_graphite_mint"),
-		new("VOID // AMBER", new Color("#0d0b09"), new Color(1f, 1f, 1f, 0.032f), new Color("#1c1813"), new Color("#332b22"), new Color("#ffbe3b"), new Color("#ff3855"), "03_void_amber"),
-		new("MONOLITH // VIOLET", new Color("#0c0a0f"), new Color(1f, 1f, 1f, 0.032f), new Color("#181421"), new Color("#2d253d"), new Color("#b88cff"), new Color("#ff3b5c"), "04_monolith_violet"),
+		new("OSSIDO CREMISI", new Color("#0f080a"), new Color(1f, 0.25f, 0.35f, 0.04f), new Color("#1c0f13"), new Color("#3d1c25"), new Color("#ff3b5c"), new Color("#ff5e7e"), "05_crimson_deathrun"),
+		new("FORESTA VETTORIALE", new Color("#080d0b"), new Color(0.31f, 0.95f, 0.61f, 0.036f), new Color("#111d18"), new Color("#213b30"), new Color("#4ef29b"), new Color("#ff4757"), "02_graphite_mint"),
+		new("ABISSO ASTRALE", new Color("#090810"), new Color(0.72f, 0.55f, 1f, 0.038f), new Color("#141122"), new Color("#2a2244"), new Color("#b88cff"), new Color("#ff3b5c"), "04_monolith_violet"),
+		new("GHIACCIO MONOLITICO", new Color("#070c12"), new Color(0.45f, 0.92f, 1f, 0.038f), new Color("#101b27"), new Color("#223a52"), new Color("#7ce8ff"), new Color("#ff4757"), "01_obsidian_cyan"),
+		new("FORNACE D'AMBRA", new Color("#0e0a07"), new Color(1f, 0.75f, 0.23f, 0.038f), new Color("#1e1610"), new Color("#3a2b1c"), new Color("#ffbe3b"), new Color("#ff3855"), "03_void_amber"),
+		new("SETTORE SINTETICO", new Color("#090b0f"), new Color(0.22f, 0.95f, 1f, 0.038f), new Color("#141923"), new Color("#263042"), new Color("#38f2ff"), new Color("#ff3b5c"), "06_inverse_violet")
 	};
 
 	private static readonly StageMode[] HubExitModes =
@@ -210,6 +214,8 @@ public partial class LevelGenerator : Node2D
 		StageMode.LaserChase,
 		StageMode.ContinuousRun,
 		StageMode.CombatArena,
+		StageMode.TreasureRoom,
+		StageMode.MerchantRoom,
 		StageMode.Sanctuary
 	};
 
@@ -221,6 +227,8 @@ public partial class LevelGenerator : Node2D
 		StageMode.LaserChase,
 		StageMode.ContinuousRun,
 		StageMode.CombatArena,
+		StageMode.TreasureRoom,
+		StageMode.MerchantRoom,
 		StageMode.Sanctuary
 	};
 
@@ -232,8 +240,10 @@ public partial class LevelGenerator : Node2D
 		{ StageMode.VerticalTower, 0.95f },
 		{ StageMode.LaserChase, 0.85f },
 		{ StageMode.ContinuousRun, 0.95f },
-		{ StageMode.CombatArena, 1.05f },
-		{ StageMode.Sanctuary, 0.42f }
+		{ StageMode.CombatArena, 1.0f },
+		{ StageMode.TreasureRoom, 0.55f },
+		{ StageMode.MerchantRoom, 0.45f },
+		{ StageMode.Sanctuary, 0.35f }
 	};
 
 	private static readonly Color PortalColorForward = new("#38f2ff");
@@ -282,8 +292,8 @@ public partial class LevelGenerator : Node2D
 			[Export] public float MaxHorizontalGap = 295f;
 			[Export] public float MaxStepUpHeight = 102f;
 			[Export] public float MaxStepDownHeight = 150f;
-			[Export(PropertyHint.Range, "0.0,1.0,0.05")] public float BranchRouteChance = 0.75f;
-			[Export] public int StageSegments = 9;
+			[Export(PropertyHint.Range, "0.0,1.0,0.05")] public float BranchRouteChance = 0.78f;
+			[Export] public int StageSegments = 12;
 
 			[ExportGroup("Torre Verticale (Doodle Jump)")]
 			[Export] public float TowerWidth = 1450f;
@@ -295,11 +305,11 @@ public partial class LevelGenerator : Node2D
 			[ExportGroup("Regole e Ricompense")]
 			[Export] public float ExtraTimeDrainPerSecond = 1.1f;
 			[Export] public float DeathRunTimeDrainPerSecond = 2.8f;
-			[Export] public float FallPenalty = 5f;
-			[Export] public float OrbTimeBonus = 6f;
-			[Export] public float CrouchGateBonus = 3f;
-			[Export] public float ClearBonus = 5f;
-			[Export] public float DeathRunClearBonus = 12f;
+			[Export] public float FallPenalty = 6f;
+			[Export] public float OrbTimeBonus = 4f;
+			[Export] public float CrouchGateBonus = 1.5f;
+			[Export] public float ClearBonus = 2.5f;
+			[Export] public float DeathRunClearBonus = 6f;
 			[Export] public float HazardDamage = 5f;
 			[Export] public bool RestartOnTimeUp = true;
 			[Export] public bool ShowHud = true;
@@ -335,6 +345,9 @@ public partial class LevelGenerator : Node2D
 			private CanvasLayer? _gameOverLayer;
 			private Label? _gameOverStatsLabel;
 			private Button? _retryButton;
+			private Button? _copySeedButton;
+			private Button? _menuReturnButton;
+			private Label? _gameOverSynergiesLabel;
 
 			private readonly List<(LevelGoal Goal, Action Handler)> _portalBindings = new();
 			private readonly List<(TimePickup Pickup, Action<float> Handler)> _pickupBindings = new();
@@ -444,6 +457,16 @@ public partial class LevelGenerator : Node2D
 					try { _retryButton.Pressed -= OnRetryPressed; } catch { /* ignore */ }
 				}
 
+				if (_copySeedButton is not null && IsInstanceValid(_copySeedButton))
+				{
+					try { _copySeedButton.Pressed -= OnCopySeedPressed; } catch { /* ignore */ }
+				}
+
+				if (_menuReturnButton is not null && IsInstanceValid(_menuReturnButton))
+				{
+					try { _menuReturnButton.Pressed -= OnReturnToMenuPressed; } catch { /* ignore */ }
+				}
+
 				if (_isGameOver && IsInsideTree())
 				{
 					GetTree().Paused = false;
@@ -453,6 +476,7 @@ public partial class LevelGenerator : Node2D
 			public override void _Process(double delta)
 			{
 				float dt = (float)delta;
+				float worldDt = dt * (RunManager.Instance?.WorldTimeScale ?? 1.0f);
 
 				if (_isGameOver)
 				{
@@ -465,6 +489,7 @@ public partial class LevelGenerator : Node2D
 				}
 
 				_corruptionAnimTime += dt;
+				_backdropCanvas?.QueueRedraw();
 				if (_corruptedBoundaryVisual is not null && IsInstanceValid(_corruptedBoundaryVisual))
 				{
 					_corruptedBoundaryVisual.QueueRedraw();
@@ -545,6 +570,14 @@ public partial class LevelGenerator : Node2D
 				{
 					switch (dbg.PhysicalKeycode)
 					{
+						case Key.F5:
+							_nextRequestedMode = StageMode.BossArena;
+							CallDeferred(MethodName.StartLevel);
+							break;
+						case Key.F6:
+							_nextRequestedMode = StageMode.TreasureRoom;
+							CallDeferred(MethodName.StartLevel);
+							break;
 						case Key.F7:
 							_nextRequestedMode = StageMode.ContinuousRun;
 							CallDeferred(MethodName.StartLevel);
@@ -581,6 +614,7 @@ public partial class LevelGenerator : Node2D
 				}
 
 				float dt = (float)delta;
+				float worldDt = dt * (RunManager.Instance?.WorldTimeScale ?? 1.0f);
 
 				if (_inPortalRoom)
 				{
@@ -593,18 +627,18 @@ public partial class LevelGenerator : Node2D
 					return;
 				}
 
-				UpdateMovingPlatforms(dt);
-				UpdateBlinkPlatforms(dt);
-				UpdateCrumblePlatforms(dt);
+				UpdateMovingPlatforms(worldDt);
+				UpdateBlinkPlatforms(worldDt);
+				UpdateCrumblePlatforms(worldDt);
 				UpdateSpringPads(dt);
 				UpdateSurfaces();
-				UpdateLasers(dt);
-				UpdateTrackSaws(dt);
-				UpdateSpikes(dt);
+				UpdateLasers(worldDt);
+				UpdateTrackSaws(worldDt);
+				UpdateSpikes(worldDt);
 				UpdateBoostRings(dt);
-				UpdateCorruptedChaseWall(dt);
+				UpdateCorruptedChaseWall(worldDt);
 				UpdateCombatArena(dt);
-				UpdateExtraHazards(dt);
+				UpdateExtraHazards(worldDt);
 
 				if (CheckCorruptedEndBoundaryTrigger())
 				{
@@ -645,7 +679,7 @@ public partial class LevelGenerator : Node2D
 				}
 
 				_levelNumber++;
-				_currentMode = (_levelNumber > 1 && _levelNumber % 4 == 0)
+				_currentMode = (_levelNumber > 1 && _levelNumber % 3 == 0)
 					? StageMode.BossArena
 					: _nextRequestedMode;
 				_currentSeed = NextSeed();
@@ -715,6 +749,12 @@ public partial class LevelGenerator : Node2D
 					case StageMode.Sanctuary:
 						BuildSanctuaryStage(ref rng);
 						break;
+					case StageMode.TreasureRoom:
+						BuildTreasureRoomStage(ref rng);
+						break;
+					case StageMode.MerchantRoom:
+						BuildMerchantRoomStage(ref rng);
+						break;
 					case StageMode.VerticalTower:
 						BuildVerticalTowerStage(ref rng);
 						break;
@@ -742,7 +782,26 @@ public partial class LevelGenerator : Node2D
 				UpdateStaticHudLabels();
 				UpdateTimerHudIfChanged();
 				_backdropCanvas?.QueueRedraw();
+				UpdateAdaptiveMusicForStage();
 				OpenStarterDraftIfNeeded();
+			}
+
+			private void UpdateAdaptiveMusicForStage()
+			{
+				MusicContext ctx = _currentMode switch
+				{
+					StageMode.BossArena => MusicContext.BossFight,
+					StageMode.CombatArena => MusicContext.Combat,
+					StageMode.DeathRun or StageMode.LaserChase => MusicContext.DeathRun,
+					StageMode.VerticalTower => MusicContext.VerticalTower,
+					StageMode.ReverseRun => MusicContext.ReverseRun,
+					StageMode.Sanctuary or StageMode.TreasureRoom or StageMode.MerchantRoom => MusicContext.Calm,
+					_ => MusicContext.Exploration
+				};
+				float vitRatio = Vitality is not null && IsInstanceValid(Vitality)
+					? Vitality.CurrentVitality / Mathf.Max(1f, RunManager.Instance?.MaxVitality ?? 100f)
+					: 1.0f;
+				SoundManager.Instance?.SetMusicContext(ctx, vitRatio);
 			}
 
 			private void StartLevelWithMode(StageMode mode)
@@ -1083,7 +1142,9 @@ public partial class LevelGenerator : Node2D
 				float maxY = startY + 220f;
 
 				int segments = isDeathRun ? StageSegments + 2 : StageSegments;
-				float gapScale = isDeathRun ? 1.24f : 1.15f;
+				float charSpeedScale = CarmineGame.Resources.CharacterArchetype.Get(RunManager.Instance?.ActiveCharacter ?? CarmineGame.Resources.CharacterId.Vector).MoveSpeedScale;
+				float safeSpeedFactor = Mathf.Clamp(charSpeedScale, 0.80f, 1.05f);
+				float gapScale = (isDeathRun ? 1.24f : 1.15f) * safeSpeedFactor;
 
 				for (int i = 0; i < segments; i++)
 				{
@@ -1164,7 +1225,6 @@ public partial class LevelGenerator : Node2D
 						float hubX = cursorX + dir * (hubWidth * 0.5f);
 						CreateStaticPlatform(hubX, mainY, hubWidth, _palette.Accent, false);
 						AddCheckpointFromPlatform(checkpoints, hubX, mainY, hubWidth);
-						TrySpawnRelicChest(hubX + dir * 70f, mainY - PlatformThickness * 0.5f, ref rng);
 						cursorX = hubX + dir * (hubWidth * 0.5f);
 					}
 					else
@@ -1181,7 +1241,22 @@ public partial class LevelGenerator : Node2D
 						}
 
 						float roll = rng.NextFloat();
-						if (roll < 0.12f && i > 0)
+						if (i > 0 && i % 4 == 1 && !isDeathRun && rng.NextFloat() < 0.65f)
+						{
+							cursorX = BuildTerracedStepsSetPiece(cursorX, ref mainY, dir, ref rng);
+							continue;
+						}
+						else if (i > 0 && i % 4 == 2 && rng.NextFloat() < 0.62f)
+						{
+							cursorX = BuildWallJumpShaftSetPiece(cursorX, ref mainY, dir, isDeathRun, ref rng);
+							continue;
+						}
+						else if (i > 0 && i % 4 == 3 && rng.NextFloat() < 0.58f)
+						{
+							cursorX = BuildTunnelOrBridgeSetPiece(cursorX, ref mainY, dir, isDeathRun, ref rng);
+							continue;
+						}
+						else if (roll < 0.12f && i > 0)
 						{
 							CreateCrumblePlatform(platX, mainY, width * 0.6f);
 						}
@@ -1214,6 +1289,8 @@ public partial class LevelGenerator : Node2D
 
 				float boundaryX = runwayCenterX + dir * (runwayWidth * 0.5f + 35f);
 				SpawnCorruptedEndBoundary(new Vector2(boundaryX, mainY - 120f), horizontalCeiling: false, reverseLeft: isReverse);
+
+				SpawnSecretAlcoveAndSwitch(runwayCenterX - dir * 120f, mainY, dir, ref rng);
 
 				_checkpoints = isDeathRun ? Array.Empty<Checkpoint>() : checkpoints.ToArray();
 				_killGlobalY = ToGlobal(new Vector2(0f, maxY + 300f)).Y;
@@ -1313,10 +1390,17 @@ public partial class LevelGenerator : Node2D
 						else if (!isCheckpointStep)
 						{
 							TrySpawnTowerHazard(x, currentY, width, ref rng);
-							if (rng.NextFloat() < 0.34f)
+							if (rng.NextFloat() < 0.16f)
 							{
 								SpawnOrb(new Vector2(x + rng.Range(-width * 0.25f, width * 0.25f), currentY - OneWayThickness * 0.5f - 18f));
 							}
+						}
+
+						if (!isNearSummit && stepIndex % 4 == 2 && width >= 280f)
+						{
+							float pillarSide = x > 0f ? -1f : 1f;
+							float pillarX = Mathf.Clamp(x + pillarSide * 195f, -wallLimit + 24f, wallLimit - 24f);
+							CreateArenaWall(pillarX, currentY - 36f, 22f, 130f);
 						}
 					}
 
@@ -1862,7 +1946,7 @@ public partial class LevelGenerator : Node2D
 				_portalRoomRoot.AddChild(floorParticles);
 
 				var rng = new Xorshift64(_currentSeed ^ 0xA5A5F0F012345678UL);
-				if ((_levelNumber + 1) % 4 == 0)
+				if ((_levelNumber + 1) % 3 == 0)
 				{
 					Vector2 bossPedestalTop = BuildPortalPedestal(_portalRoomRoot, 400f, upperTerraceY);
 					PortalSpec bossSpec = BuildPortalSpec(StageMode.BossArena, bossPedestalTop);
@@ -1886,7 +1970,11 @@ public partial class LevelGenerator : Node2D
 				SpawnPortalRoomMerchant(_portalRoomRoot, new Vector2(-55f, upperTerraceY - 12f));
 				if (_levelNumber % 2 == 1 || _currentMode is StageMode.BossArena or StageMode.CombatArena)
 				{
-					SpawnWeaponPedestal(_portalRoomRoot, new Vector2(-340f, lowerFloorY - 12f), ref rng);
+					SpawnProstheticPedestal(_portalRoomRoot, new Vector2(-340f, lowerFloorY - 12f));
+				}
+				else
+				{
+					SpawnPactAltar(_portalRoomRoot, new Vector2(-340f, lowerFloorY - 12f), ref rng);
 				}
 
 				_portalRoomSafeSpawnLocal = new Vector2(roomLeftX + 130f, lowerFloorY);
@@ -2125,8 +2213,10 @@ public partial class LevelGenerator : Node2D
 				ModeWeights[StageMode.VerticalTower] = 0.95f;
 				ModeWeights[StageMode.LaserChase] = 0.85f;
 				ModeWeights[StageMode.ContinuousRun] = 0.95f;
-				ModeWeights[StageMode.CombatArena] = 1.05f;
-				ModeWeights[StageMode.Sanctuary] = 0.42f;
+				ModeWeights[StageMode.CombatArena] = 1.0f;
+				ModeWeights[StageMode.TreasureRoom] = 0.55f;
+				ModeWeights[StageMode.MerchantRoom] = 0.45f;
+				ModeWeights[StageMode.Sanctuary] = 0.35f;
 			}
 
 			private static void AdjustModeWeightsOnSelection(StageMode selectedMode, float decayMultiplier, float otherBoost)
@@ -2194,6 +2284,18 @@ public partial class LevelGenerator : Node2D
 													  "SANTUARIO DEL VUOTO",
 													  "RIPOSO • FONTANA & ARMERIA",
 													  new Color("#4ef29b"),
+													  localSurfacePos),
+												  StageMode.TreasureRoom => new PortalSpec(
+													  StageMode.TreasureRoom,
+													  "STANZA DEL TESORO",
+													  "SCELTA PROTESI (1 SU 3) & SCARTI",
+													  new Color("#ffbe3b"),
+													  localSurfacePos),
+												  StageMode.MerchantRoom => new PortalSpec(
+													  StageMode.MerchantRoom,
+													  "MERCATO & ALTARE",
+													  "NEGOZIO SCARTI + ALTARE DEL PATTO",
+													  new Color("#b88cff"),
 													  localSurfacePos),
 												  StageMode.BossArena => new PortalSpec(
 													  StageMode.BossArena,
@@ -2464,7 +2566,7 @@ public partial class LevelGenerator : Node2D
 
 				for (int s = 0; s < slots; s++)
 				{
-					if (rng.NextFloat() < (isDeathRun ? 0.34f : 0.48f))
+					if (rng.NextFloat() < (isDeathRun ? 0.50f : 0.62f))
 					{
 						continue;
 					}
@@ -2495,43 +2597,137 @@ public partial class LevelGenerator : Node2D
 				if (slotWidth >= 150f && (roll < 0.24f || (isLowerRoute && roll < 0.36f)))
 				{
 					SpawnCrouchGate(slotX, surfaceY);
-					SpawnOrb(new Vector2(slotX + dir * 34f, surfaceY - 16f));
+					if (slotWidth >= 240f && rng.NextFloat() < 0.55f)
+					{
+						SpawnProceduralEnemyOnPlatform(slotX + dir * 74f, surfaceY, slotWidth * 0.5f, isDeathRun, ref rng);
+					}
 					return;
 				}
 
-				if (slotWidth >= 175f && roll < (isDeathRun ? 0.42f : 0.30f))
+				if (slotWidth >= 210f && roll < (isDeathRun ? 0.40f : 0.28f))
 				{
-					SpawnTrackSaw(slotX, surfaceY - 13f, slotWidth * 0.34f, 12f, isDeathRun ? 3.0f : 2.2f, rng.Range(0f, Mathf.Tau));
+					SpawnTrackSaw(slotX, surfaceY - 13f, slotWidth * 0.28f, 12f, isDeathRun ? 2.8f : 2.1f, rng.Range(0f, Mathf.Tau));
+					CreateStaticPlatform(slotX, surfaceY - 96f, 130f, _palette.Accent, true);
+					SpawnProceduralEnemyOnPlatform(slotX, surfaceY - 96f - OneWayThickness * 0.5f, 130f, isDeathRun, ref rng);
 					return;
 				}
 
-				if (roll < (isDeathRun ? 0.56f : 0.44f))
+				if (roll < (isDeathRun ? 0.50f : 0.38f))
 				{
 					SpawnPulseLaser(slotX, surfaceY, 84f, rng.Range(0f, 2f), isDeathRun ? 1.95f : 2.5f);
 					return;
 				}
 
-				if (slotWidth >= 150f && roll < 0.62f)
+				if (slotWidth >= 150f && roll < 0.52f)
 				{
-					SpawnRetractableSpikes(slotX, surfaceY, Mathf.Min(92f, slotWidth * 0.44f), rng.Range(0f, 2f));
+					SpawnRetractableSpikes(slotX, surfaceY, Mathf.Min(86f, slotWidth * 0.38f), rng.Range(0f, 2f));
 					return;
 				}
 
-				if (slotWidth >= 165f && rng.NextFloat() < 0.58f)
+				if (slotWidth >= 155f && rng.NextFloat() < 0.72f)
 				{
-					SpawnEnemyOnPlatform(slotX, surfaceY, slotWidth);
-					if (rng.NextFloat() < 0.35f)
-					{
-						SpawnVoidCrystal(new Vector2(slotX + dir * 48f, surfaceY - 6f));
-					}
+					SpawnTacticalEnemySquad(slotX, surfaceY, slotWidth, isDeathRun, ref rng);
 				}
-				else if (rng.NextFloat() < 0.36f)
+				else if (rng.NextFloat() < 0.24f)
 				{
 					SpawnVoidCrystal(new Vector2(slotX, surfaceY - 6f));
 				}
-				else if (rng.NextFloat() < 0.58f)
+				else if (rng.NextFloat() < 0.22f)
 				{
 					SpawnOrb(new Vector2(slotX, surfaceY - 18f));
+				}
+			}
+
+			private float BuildTerracedStepsSetPiece(float cursorX, ref float mainY, float dir, ref Xorshift64 rng)
+			{
+				const int steps = 3;
+				float stepSign = rng.NextFloat() < 0.5f ? -1f : 1f;
+				for (int s = 0; s < steps; s++)
+				{
+					float gap = rng.Range(110f, 155f);
+					float width = rng.Range(240f, 320f);
+					mainY = Mathf.Clamp(mainY + stepSign * rng.Range(42f, 68f), -260f, 200f);
+					float platX = cursorX + dir * (gap + width * 0.5f);
+					CreateStaticPlatform(platX, mainY, width, _palette.Accent, false);
+
+					float surfaceY = mainY - PlatformThickness * 0.5f;
+					if (s == 1)
+					{
+						CreateArenaWall(platX - dir * 36f, surfaceY - 18f, 18f, 36f);
+						SpawnTacticalEnemySquad(platX + dir * 40f, surfaceY, width * 0.6f, false, ref rng);
+					}
+					else if (s == 2)
+					{
+						CreateStaticPlatform(platX, surfaceY - 96f, 150f, _palette.Accent.Lightened(0.15f), true);
+						SpawnProceduralEnemyOnPlatform(platX, surfaceY - 96f - OneWayThickness * 0.5f, 150f, false, ref rng);
+					}
+
+					cursorX = platX + dir * (width * 0.5f);
+				}
+
+				return cursorX;
+			}
+
+			private float BuildWallJumpShaftSetPiece(float cursorX, ref float mainY, float dir, bool isDeathRun, ref Xorshift64 rng)
+			{
+				float gap = rng.Range(125f, 165f);
+				float baseW = 300f;
+				float baseX = cursorX + dir * (gap + baseW * 0.5f);
+				CreateStaticPlatform(baseX, mainY, baseW, _palette.Accent, false);
+
+				float pillarX = baseX + dir * 95f;
+				CreateArenaWall(pillarX, mainY - 130f, 26f, 210f);
+				CreateArenaWall(pillarX - dir * 130f, mainY - 190f, 24f, 190f);
+
+				CreateStaticPlatform(pillarX - dir * 65f, mainY - 92f, 95f, _palette.Accent, true);
+				float topY = Mathf.Clamp(mainY - 185f, -280f, 140f);
+				float exitW = 340f;
+				float exitX = pillarX + dir * (exitW * 0.5f + 40f);
+				CreateStaticPlatform(exitX, topY, exitW, _palette.Accent, false);
+
+				if (!isDeathRun)
+				{
+					SpawnPulseLaser(exitX - dir * 60f, topY - PlatformThickness * 0.5f, 78f, 0.4f, 2.4f);
+				}
+				SpawnTacticalEnemySquad(exitX + dir * 45f, topY - PlatformThickness * 0.5f, exitW * 0.6f, isDeathRun, ref rng);
+
+				mainY = topY;
+				return exitX + dir * (exitW * 0.5f);
+			}
+
+			private float BuildTunnelOrBridgeSetPiece(float cursorX, ref float mainY, float dir, bool isDeathRun, ref Xorshift64 rng)
+			{
+				if (rng.NextFloat() < 0.5f)
+				{
+					float gap = rng.Range(125f, 165f);
+					float floorW = 540f;
+					float floorX = cursorX + dir * (gap + floorW * 0.5f);
+					CreateStaticPlatform(floorX, mainY, floorW, _palette.Accent, false);
+					float surfaceY = mainY - PlatformThickness * 0.5f;
+
+					CreateArenaWall(floorX, surfaceY - 38f - 28f, 280f, 56f);
+					SpawnCrouchGate(floorX - dir * 110f, surfaceY, wideClearance: false);
+					SpawnProceduralEnemyOnPlatform(floorX + dir * 195f, surfaceY, 140f, isDeathRun, ref rng);
+					return floorX + dir * (floorW * 0.5f);
+				}
+				else
+				{
+					for (int b = 0; b < 3; b++)
+					{
+						float gap = rng.Range(130f, 170f);
+						float bw = 150f;
+						float bx = cursorX + dir * (gap + bw * 0.5f);
+						if (b == 1)
+						{
+							CreateMovingPlatform(bx, mainY, bw, new Vector2(0f, 44f), 2.5f, rng.Range(0f, Mathf.Tau));
+						}
+						else
+						{
+							CreateCrumblePlatform(bx, mainY, bw);
+						}
+						cursorX = bx + dir * (bw * 0.5f);
+					}
+					return cursorX;
 				}
 			}
 
@@ -2628,6 +2824,7 @@ public partial class LevelGenerator : Node2D
 				}
 
 				Vitality?.ModifyVitality(CrouchGateBonus);
+				RunManager.Instance?.AddStylePoints(8f);
 				ShowToast($"+{CrouchGateBonus:0}% SCIVOLATA", CrouchNeonActive);
 				SpawnCrouchSlideFeedback(gate.EffectLocalPos);
 			}
@@ -3373,8 +3570,7 @@ public partial class LevelGenerator : Node2D
 							Player.Velocity = ring.LaunchVelocity;
 						}
 
-						Vitality?.ModifyVitality(2f);
-						ShowToast("ANELLO +2s", _palette.Accent);
+						ShowToast("ANELLO PROPULSORE", _palette.Accent);
 					}
 
 					ring.Area.QueueRedraw();
@@ -3591,6 +3787,7 @@ public partial class LevelGenerator : Node2D
 				if (_bgSky is null)
 				{
 					DrawFallbackGrid(size, camPos);
+					DrawProceduralAtmosphere(size, camPos);
 					return;
 				}
 
@@ -3599,6 +3796,7 @@ public partial class LevelGenerator : Node2D
 				if (_currentMode == StageMode.VerticalTower)
 				{
 					DrawBackdropLayer(_bgSky, size, 0f, -camPos.Y * TowerSkyScroll * zoom, true, true);
+					DrawProceduralAtmosphere(size, camPos);
 					return;
 				}
 
@@ -3612,6 +3810,48 @@ public partial class LevelGenerator : Node2D
 				if (_bgNear is not null)
 				{
 					DrawBackdropLayer(_bgNear, size, -camPos.X * NearScroll * zoom, 0f, false, false);
+				}
+
+				DrawProceduralAtmosphere(size, camPos);
+			}
+
+			private void DrawProceduralAtmosphere(Vector2 size, Vector2 camPos)
+			{
+				if (_backdropCanvas is null) return;
+				Color accent = _palette.Accent;
+				float t = _corruptionAnimTime;
+
+				// Layer 1: Distant slowly rotating orbital rings / monoliths (0.08x parallax)
+				float farX = -Mathf.PosMod(camPos.X * 0.08f, 460f) + 230f;
+				for (float x = farX; x < size.X + 240f; x += 460f)
+				{
+					float cy = size.Y * 0.34f + MathF.Sin(x * 0.01f + t * 0.35f) * 18f;
+					_backdropCanvas.DrawArc(new Vector2(x, cy), 82f, t * 0.25f, t * 0.25f + Mathf.Pi * 1.4f, 28, new Color(accent, 0.065f), 1.6f);
+					_backdropCanvas.DrawArc(new Vector2(x, cy), 54f, -t * 0.35f, -t * 0.35f + Mathf.Pi, 20, new Color(accent, 0.045f), 1.2f);
+				}
+
+				// Layer 2: Soft volumetric light beams / scanlines (0.22x parallax)
+				float beamX = -Mathf.PosMod(camPos.X * 0.22f, 380f) + 140f;
+				for (float x = beamX; x < size.X + 180f; x += 380f)
+				{
+					_backdropCanvas.DrawLine(new Vector2(x, 0f), new Vector2(x - 85f, size.Y), new Color(accent, 0.028f), 28f);
+				}
+
+				// Layer 3: Drifting minimal embers / rain / spores (0.45x parallax)
+				bool storm = _activeTwist is BiomeTwist.MeteorStorm or BiomeTwist.CrimsonGauntlet or BiomeTwist.Headwind;
+				int count = storm ? 28 : 16;
+				for (int i = 0; i < count; i++)
+				{
+					float px = Mathf.PosMod(i * 173f - camPos.X * 0.45f - t * (storm ? 140f : 24f), size.X);
+					float py = Mathf.PosMod(i * 97f + t * (storm ? 210f : -28f), size.Y);
+					if (storm)
+					{
+						_backdropCanvas.DrawLine(new Vector2(px, py), new Vector2(px - 8f, py + 14f), new Color(accent, 0.14f), 1.2f);
+					}
+					else
+					{
+						_backdropCanvas.DrawCircle(new Vector2(px, py), 1.8f, new Color(accent, 0.13f));
+					}
 				}
 			}
 
@@ -3733,6 +3973,10 @@ public partial class LevelGenerator : Node2D
 					return;
 				}
 
+				float baseZoom = Mathf.Clamp(CarmineGame.Autoload.SettingsManager.Instance?.CameraZoom ?? 1.0f, 0.4f, 2.0f);
+				float targetZoom = _currentMode == StageMode.BossArena ? baseZoom * 0.78f : baseZoom;
+				_camera.Zoom = new Vector2(targetZoom, targetZoom);
+
 				_camera.LimitLeft = -UnconstrainedCameraLimit;
 				_camera.LimitTop = -UnconstrainedCameraLimit;
 				_camera.LimitRight = UnconstrainedCameraLimit;
@@ -3749,6 +3993,9 @@ public partial class LevelGenerator : Node2D
 				{
 					return;
 				}
+
+				float baseZoom = Mathf.Clamp(CarmineGame.Autoload.SettingsManager.Instance?.CameraZoom ?? 1.0f, 0.4f, 2.0f);
+				_camera.Zoom = new Vector2(baseZoom, baseZoom);
 
 				Vector2 viewport = GetViewportRect().Size;
 				float halfSpanX = Mathf.Max(halfTowerWidth + 120f, viewport.X * 0.5f);
@@ -3796,7 +4043,12 @@ public partial class LevelGenerator : Node2D
 
 			private void TriggerCameraShake(float intensity, float duration)
 			{
-				_cameraShakeIntensity = Mathf.Max(_cameraShakeIntensity, intensity);
+				float scale = SettingsManager.Instance?.ScreenShakeIntensity ?? 1.0f;
+				if (scale <= 0.01f)
+				{
+					return;
+				}
+				_cameraShakeIntensity = Mathf.Max(_cameraShakeIntensity, intensity * scale);
 				_cameraShakeDuration = duration;
 				_cameraShakeTimer = duration;
 			}
@@ -4038,12 +4290,14 @@ public partial class LevelGenerator : Node2D
 					StageMode.BossArena => ($"LV.{_levelNumber:00}  •  BOSS ARENA", "SCONFIGGI IL GUARDIANO DEL VUOTO • SPARA CON CLICK SINISTRO"),
 					StageMode.CombatArena => ($"LV.{_levelNumber:00}  •  ARENA DI GUERRA", "ELIMINA TUTTE LE ONDATE DI NEMICI • [F] ONDA CRONO"),
 					StageMode.Sanctuary => ($"LV.{_levelNumber:00}  •  SANTUARIO DEL VUOTO", "IL DECADIMENTO È IN PAUSA • POTENZIA ARMA E RELIQUIE"),
+					StageMode.TreasureRoom => ($"LV.{_levelNumber:00}  •  STANZA DEL TESORO", "SCEGLI 1 SU 2 PROTESI O RELIQUIA • RACCOGLI GLI SCARTI"),
+					StageMode.MerchantRoom => ($"LV.{_levelNumber:00}  •  MERCATO DEL VUOTO", "SPENDI SCARTI O STRINGI UN PATTO SULL'ALTARE"),
 					StageMode.ReverseRun => ($"LV.{_levelNumber:00}  •  PERCORSO INVERSO", "PROCEDI VERSO SINISTRA (DX -> SX) • VENTO CONTRARIO"),
 					StageMode.DeathRun => ($"LV.{_levelNumber:00}  •  DEATH RUN", "TEMPO VELOCE • NESSUN CHECKPOINT (+12s ALLA FINE)"),
 					StageMode.LaserChase => ($"LV.{_levelNumber:00}  •  VOID CHASE", "NON FERMARTI! LA CORRUZIONE TI INSEGUE (+14s ALLA FINE)"),
 					StageMode.VerticalTower => ($"LV.{_levelNumber:00}  •  TORRE VERTICALE", "SALI IN CIMA • BORDI LATERALI COLLEGATI"),
 					StageMode.ContinuousRun => ($"LV.{_levelNumber:00}  •  CORSA CONTINUA", "TRATTI LUNGHI • SALTI AMPI E RAMPE DI LANCIO"),
-					_ => ($"LV.{_levelNumber:00}  •  {_palette.Name}", GetBiomeTwistLabel())
+					_ => ($"LV.{_levelNumber:00}  •  {_palette.Name}", $"{CarmineGame.Enemies.EnemyPool.GetThemeLabel(CarmineGame.Enemies.EnemyPool.PickThemeForLevel(_currentSeed, _levelNumber))}  •  {GetBiomeTwistLabel()}")
 				};
 
 				_bannerTitleLabel.Text = title;
@@ -4067,6 +4321,8 @@ public partial class LevelGenerator : Node2D
 						StageMode.BossArena => "BOSS ARENA",
 						StageMode.CombatArena => "ARENA DI GUERRA",
 						StageMode.Sanctuary => "SANTUARIO",
+						StageMode.TreasureRoom => "STANZA TESORO",
+						StageMode.MerchantRoom => "MERCATO DEL VUOTO",
 						StageMode.ReverseRun => "PERCORSO INVERSO (DX -> SX)",
 						StageMode.DeathRun => "DEATH RUN",
 						StageMode.LaserChase => "VOID CHASE",
@@ -4074,7 +4330,8 @@ public partial class LevelGenerator : Node2D
 						StageMode.ContinuousRun => "CORSA CONTINUA (SX -> DX)",
 						_ => "PERCORSO DOPPIO (SX -> DX)"
 					};
-					_hudModeLabel.Text = $"LV.{_levelNumber:00}  •  {modeName}";
+					int sector = Math.Max(1, ((_levelNumber - 1) / 3) + 1);
+					_hudModeLabel.Text = $"SETTORE {sector} • LV.{_levelNumber:00}  •  {modeName}";
 					_hudModeLabel.AddThemeColorOverride("font_color", _palette.Accent);
 				}
 
@@ -4174,7 +4431,7 @@ public partial class LevelGenerator : Node2D
 
 				var title = new Label
 				{
-					Text = "FINE CORSA",
+					Text = "RUN4LIFE  •  FINE CORSA",
 					HorizontalAlignment = HorizontalAlignment.Center
 				};
 				title.AddThemeFontSizeOverride("font_size", 26);
@@ -4189,16 +4446,50 @@ public partial class LevelGenerator : Node2D
 				_gameOverStatsLabel.AddThemeColorOverride("font_color", new Color(0.86f, 0.90f, 0.96f));
 				vbox.AddChild(_gameOverStatsLabel);
 
+				_gameOverSynergiesLabel = new Label
+				{
+					HorizontalAlignment = HorizontalAlignment.Center,
+					AutowrapMode = TextServer.AutowrapMode.WordSmart,
+					CustomMinimumSize = new Vector2(540f, 0f)
+				};
+				_gameOverSynergiesLabel.AddThemeFontSizeOverride("font_size", 11);
+				_gameOverSynergiesLabel.AddThemeColorOverride("font_color", new Color("#ffbe3b"));
+				vbox.AddChild(_gameOverSynergiesLabel);
+
 				BuildMetaShopSection(vbox);
+
+				var actionRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+				actionRow.AddThemeConstantOverride("separation", 10);
+				vbox.AddChild(actionRow);
 
 				_retryButton = new Button
 				{
-					Text = "Nuova Run [INVIO / R]",
-					CustomMinimumSize = new Vector2(210f, 38f),
-					SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter
+					Text = "Riavvia Istantaneo [INVIO / R]",
+					CustomMinimumSize = new Vector2(215f, 38f)
 				};
 				_retryButton.Pressed += OnRetryPressed;
-				vbox.AddChild(_retryButton);
+				actionRow.AddChild(_retryButton);
+
+				_copySeedButton = new Button
+				{
+					Text = "Copia Seed",
+					CustomMinimumSize = new Vector2(130f, 38f)
+				};
+				_copySeedButton.Pressed += OnCopySeedPressed;
+				actionRow.AddChild(_copySeedButton);
+
+				_menuReturnButton = new Button
+				{
+					Text = "Menu Principale",
+					CustomMinimumSize = new Vector2(150f, 38f)
+				};
+				_menuReturnButton.Pressed += OnReturnToMenuPressed;
+				actionRow.AddChild(_menuReturnButton);
+
+				var footer = new Label { Text = "Run4Life  •  © sakai23", HorizontalAlignment = HorizontalAlignment.Center };
+				footer.AddThemeFontSizeOverride("font_size", 11);
+				footer.AddThemeColorOverride("font_color", new Color("#64748b"));
+				vbox.AddChild(footer);
 
 				AddChild(_gameOverLayer);
 			}
@@ -4226,14 +4517,32 @@ public partial class LevelGenerator : Node2D
 				int bosses = RunManager.Instance?.BossesDefeatedCount ?? 0;
 				int dodges = RunManager.Instance?.PerfectDodgesCount ?? 0;
 				int maxCombo = RunManager.Instance?.HighestCombo ?? 0;
-				int earnedEchoes = MetaProgression.Instance?.AwardRunEchoes(_levelNumber, kills, bosses, _orbsCollectedThisRun, dodges) ?? 0;
+				int secrets = RunManager.Instance?.SecretsFoundCount ?? 0;
+				int sector = Math.Max(1, ((_levelNumber - 1) / 3) + 1);
+				string rankStr = RunManager.GetStyleRankName(RunManager.Instance?.HighestStyleRank ?? StyleRank.D);
+				ulong seedVal = RunManager.Instance?.MasterSeed ?? _currentSeed;
+				int earnedCores = MetaProgression.Instance?.AwardRunEchoes(_levelNumber, kills, bosses, _orbsCollectedThisRun, dodges, secrets) ?? 0;
 
 				if (_gameOverStatsLabel is not null)
 				{
-					_gameOverStatsLabel.Text = $"Livello {_levelNumber}  •  Nemici {kills}  •  Boss {bosses}  •  Schivate {dodges}  •  Max Combo x{maxCombo}  •  Orbi {_orbsCollectedThisRun}";
+					_gameOverStatsLabel.Text =
+						$"Settore {sector} (Lv.{_levelNumber})  •  Boss: {bosses}  •  Nemici: {kills}  •  Segreti: {secrets}\n" +
+						$"Max Combo: x{maxCombo}  •  Style Max: {rankStr}  •  Nuclei Guadagnati: +{earnedCores}  •  Seed: {seedVal:X}";
 				}
 
-				RefreshMetaShopUi(earnedEchoes);
+				if (_gameOverSynergiesLabel is not null && RunManager.Instance is not null)
+				{
+					_gameOverSynergiesLabel.Text = RunManager.Instance.ActiveSynergies.Count > 0
+						? "Sinergie Attive: " + string.Join(" • ", RunManager.Instance.ActiveSynergies)
+						: "Sinergie Attive: Nessuna";
+				}
+
+				if (_copySeedButton is not null)
+				{
+					_copySeedButton.Text = $"Copia Seed ({seedVal:X})";
+				}
+
+				RefreshMetaShopUi(earnedCores);
 
 				if (_gameOverLayer is not null)
 				{
@@ -4241,6 +4550,28 @@ public partial class LevelGenerator : Node2D
 				}
 
 				_retryButton?.GrabFocus();
+			}
+
+			private void OnCopySeedPressed()
+			{
+				ulong seedVal = RunManager.Instance?.MasterSeed ?? _currentSeed;
+				DisplayServer.ClipboardSet(seedVal.ToString());
+				if (_copySeedButton is not null)
+				{
+					_copySeedButton.Text = "Seed Copiato!";
+				}
+			}
+
+			private void OnReturnToMenuPressed()
+			{
+				if (IsInsideTree())
+				{
+					GetTree().Paused = false;
+				}
+
+				RunManager.SkipTitleOnNextLoad = false;
+				RunManager.Instance?.StartNewRun();
+				GetTree().ReloadCurrentScene();
 			}
 
 			private void OnRetryPressed()

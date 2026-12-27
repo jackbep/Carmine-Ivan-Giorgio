@@ -17,8 +17,11 @@ public partial class SettingsManager : Node
 	private const string KeyResolutionWidth = "resolution_width";
 	private const string KeyResolutionHeight = "resolution_height";
 	private const string KeyCameraZoom = "camera_zoom";
+	private const string KeyScreenShake = "screen_shake";
 	private const string KeySoundEnabled = "sound_enabled";
 	private const string KeyMasterVolume = "master_volume";
+	private const string KeyMusicVolume = "music_volume";
+	private const string KeySfxVolume = "sfx_volume";
 	private const int DefaultResolutionIndex = 3; // 1920x1080
 	public const float DefaultCameraZoom = 1.0f;
 	public const float MinCameraZoom = 0.5f;
@@ -41,8 +44,11 @@ public partial class SettingsManager : Node
 	public bool IsFullscreen { get; private set; }
 	public int ResolutionIndex { get; private set; } = DefaultResolutionIndex;
 	public float CameraZoom { get; private set; } = DefaultCameraZoom;
+	public float ScreenShakeIntensity { get; private set; } = 1.0f;
 	public bool SoundEnabled { get; private set; } = true;
 	public float MasterVolume { get; private set; } = 0.75f;
+	public float MusicVolume { get; private set; } = 0.65f;
+	public float SfxVolume { get; private set; } = 0.85f;
 	public Vector2I CurrentResolution => ResolutionPresets[ResolutionIndex];
 	public int PresetCount => ResolutionPresets.Length;
 	public bool CanDecreaseResolution => ResolutionIndex > 0;
@@ -145,11 +151,16 @@ public partial class SettingsManager : Node
 	public void ToggleSound()
 	{
 		SoundEnabled = !SoundEnabled;
-		if (SoundManager.Instance is not null)
-		{
-			SoundManager.Instance.SoundEnabled = SoundEnabled;
-		}
+		SyncAudioVolumes();
+		SaveSettings();
+		OnSettingsChanged?.Invoke();
+	}
 
+	public void SetScreenShake(float intensity)
+	{
+		float clamped = MathF.Round(Mathf.Clamp(intensity, 0f, 1.5f), 2);
+		if (Mathf.IsEqualApprox(ScreenShakeIntensity, clamped)) return;
+		ScreenShakeIntensity = clamped;
 		SaveSettings();
 		OnSettingsChanged?.Invoke();
 	}
@@ -157,19 +168,42 @@ public partial class SettingsManager : Node
 	public void SetMasterVolume(float volume)
 	{
 		float clamped = MathF.Round(Mathf.Clamp(volume, 0f, 1f), 2);
-		if (Mathf.IsEqualApprox(MasterVolume, clamped))
-		{
-			return;
-		}
-
+		if (Mathf.IsEqualApprox(MasterVolume, clamped)) return;
 		MasterVolume = clamped;
-		if (SoundManager.Instance is not null)
-		{
-			SoundManager.Instance.MasterVolume = MasterVolume;
-		}
-
+		SyncAudioVolumes();
 		SaveSettings();
 		OnSettingsChanged?.Invoke();
+	}
+
+	public void SetMusicVolume(float volume)
+	{
+		float clamped = MathF.Round(Mathf.Clamp(volume, 0f, 1f), 2);
+		if (Mathf.IsEqualApprox(MusicVolume, clamped)) return;
+		MusicVolume = clamped;
+		SyncAudioVolumes();
+		SaveSettings();
+		OnSettingsChanged?.Invoke();
+	}
+
+	public void SetSfxVolume(float volume)
+	{
+		float clamped = MathF.Round(Mathf.Clamp(volume, 0f, 1f), 2);
+		if (Mathf.IsEqualApprox(SfxVolume, clamped)) return;
+		SfxVolume = clamped;
+		SyncAudioVolumes();
+		SaveSettings();
+		OnSettingsChanged?.Invoke();
+	}
+
+	private void SyncAudioVolumes()
+	{
+		if (SoundManager.Instance is not null)
+		{
+			SoundManager.Instance.SoundEnabled = SoundEnabled;
+			SoundManager.Instance.MasterVolume = MasterVolume;
+			SoundManager.Instance.MusicVolume = MusicVolume;
+			SoundManager.Instance.SfxVolume = SfxVolume;
+		}
 	}
 
 	public void OpenSettingsMenu()
@@ -213,23 +247,25 @@ public partial class SettingsManager : Node
 
 			float savedZoom = (float)config.GetValue(VideoSection, KeyCameraZoom, DefaultCameraZoom);
 			CameraZoom = MathF.Round(Mathf.Clamp(savedZoom, MinCameraZoom, MaxCameraZoom), 2);
+			ScreenShakeIntensity = MathF.Round(Mathf.Clamp((float)config.GetValue(VideoSection, KeyScreenShake, 1.0f), 0f, 1.5f), 2);
 			SoundEnabled = (bool)config.GetValue(VideoSection, KeySoundEnabled, true);
 			MasterVolume = MathF.Round(Mathf.Clamp((float)config.GetValue(VideoSection, KeyMasterVolume, 0.75f), 0f, 1f), 2);
+			MusicVolume = MathF.Round(Mathf.Clamp((float)config.GetValue(VideoSection, KeyMusicVolume, 0.65f), 0f, 1f), 2);
+			SfxVolume = MathF.Round(Mathf.Clamp((float)config.GetValue(VideoSection, KeySfxVolume, 0.85f), 0f, 1f), 2);
 		}
 		else
 		{
 			IsFullscreen = false;
 			ResolutionIndex = DefaultResolutionIndex;
 			CameraZoom = DefaultCameraZoom;
+			ScreenShakeIntensity = 1.0f;
 			SoundEnabled = true;
 			MasterVolume = 0.75f;
+			MusicVolume = 0.65f;
+			SfxVolume = 0.85f;
 		}
 
-		if (SoundManager.Instance is not null)
-		{
-			SoundManager.Instance.SoundEnabled = SoundEnabled;
-			SoundManager.Instance.MasterVolume = MasterVolume;
-		}
+		SyncAudioVolumes();
 
 		ApplyVideoSettings();
 		ApplyCameraZoom();
@@ -244,8 +280,11 @@ public partial class SettingsManager : Node
 		config.SetValue(VideoSection, KeyResolutionWidth, CurrentResolution.X);
 		config.SetValue(VideoSection, KeyResolutionHeight, CurrentResolution.Y);
 		config.SetValue(VideoSection, KeyCameraZoom, CameraZoom);
+		config.SetValue(VideoSection, KeyScreenShake, ScreenShakeIntensity);
 		config.SetValue(VideoSection, KeySoundEnabled, SoundEnabled);
 		config.SetValue(VideoSection, KeyMasterVolume, MasterVolume);
+		config.SetValue(VideoSection, KeyMusicVolume, MusicVolume);
+		config.SetValue(VideoSection, KeySfxVolume, SfxVolume);
 
 		Error err = config.Save(SettingsPath);
 		if (err != Error.Ok)

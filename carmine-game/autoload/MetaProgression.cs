@@ -51,11 +51,27 @@ public partial class MetaProgression : Node
 
 	private readonly int[] _ranks = new int[Enum.GetValues<MetaUpgradeId>().Length];
 
-	public int VoidEchoes { get; private set; }
-	public int TotalRuns { get; private set; }
-	public int BestLevel { get; private set; }
-	public int TotalKills { get; private set; }
-	public int TotalBosses { get; private set; }
+	public int VoidEchoes
+	{
+		get => SaveManager.Instance?.ChronoCores ?? _voidEchoes;
+		private set
+		{
+			_voidEchoes = value;
+			if (SaveManager.Instance is not null)
+			{
+				// Synced via SaveManager
+			}
+		}
+	}
+	private int _voidEchoes;
+	public int TotalRuns => SaveManager.Instance?.TotalRuns ?? _totalRuns;
+	private int _totalRuns;
+	public int BestLevel => SaveManager.Instance?.BestLevel ?? _bestLevel;
+	private int _bestLevel;
+	public int TotalKills => SaveManager.Instance?.TotalKills ?? _totalKills;
+	private int _totalKills;
+	public int TotalBosses => SaveManager.Instance?.TotalBosses ?? _totalBosses;
+	private int _totalBosses;
 
 	public event Action? OnMetaChanged;
 
@@ -123,30 +139,50 @@ public partial class MetaProgression : Node
 		}
 
 		int cost = GetCost(id);
-		if (VoidEchoes < cost)
+		if (SaveManager.Instance is not null)
+		{
+			if (!SaveManager.Instance.SpendCores(cost))
+			{
+				return false;
+			}
+		}
+		else if (_voidEchoes < cost)
 		{
 			return false;
 		}
+		else
+		{
+			_voidEchoes -= cost;
+		}
 
-		VoidEchoes -= cost;
 		_ranks[(int)id] = rank + 1;
 		SaveData();
 		OnMetaChanged?.Invoke();
 		return true;
 	}
 
-	public int AwardRunEchoes(int levelReached, int kills, int bosses, int orbs, int perfectDodges)
+	public int AwardRunEchoes(int levelReached, int kills, int bosses, int orbs, int perfectDodges, int secrets = 0)
 	{
-		int earned = Math.Max(4, levelReached * 6 + kills * 2 + bosses * 22 + orbs + perfectDodges * 2);
-		VoidEchoes += earned;
-		TotalRuns++;
-		if (levelReached > BestLevel)
+		if (SaveManager.Instance is not null)
 		{
-			BestLevel = levelReached;
+			float mult = RunManager.Instance is not null
+				? CharacterArchetype.Get(RunManager.Instance.ActiveCharacter).CurrencyMultiplier
+				: 1.0f;
+			int earnedCores = SaveManager.Instance.RecordRunCompleted(levelReached, kills, bosses, orbs, perfectDodges, secrets, mult);
+			OnMetaChanged?.Invoke();
+			return earnedCores;
 		}
 
-		TotalKills += kills;
-		TotalBosses += bosses;
+		int earned = Math.Max(4, levelReached * 6 + kills * 2 + bosses * 22 + orbs + perfectDodges * 2);
+		_voidEchoes += earned;
+		_totalRuns++;
+		if (levelReached > _bestLevel)
+		{
+			_bestLevel = levelReached;
+		}
+
+		_totalKills += kills;
+		_totalBosses += bosses;
 		SaveData();
 		OnMetaChanged?.Invoke();
 		return earned;
@@ -204,11 +240,11 @@ public partial class MetaProgression : Node
 			return;
 		}
 
-		VoidEchoes = Math.Max(0, (int)cfg.GetValue(MetaSection, "void_echoes", 0));
-		TotalRuns = Math.Max(0, (int)cfg.GetValue(MetaSection, "total_runs", 0));
-		BestLevel = Math.Max(0, (int)cfg.GetValue(MetaSection, "best_level", 0));
-		TotalKills = Math.Max(0, (int)cfg.GetValue(MetaSection, "total_kills", 0));
-		TotalBosses = Math.Max(0, (int)cfg.GetValue(MetaSection, "total_bosses", 0));
+		_voidEchoes = Math.Max(0, (int)cfg.GetValue(MetaSection, "void_echoes", 0));
+		_totalRuns = Math.Max(0, (int)cfg.GetValue(MetaSection, "total_runs", 0));
+		_bestLevel = Math.Max(0, (int)cfg.GetValue(MetaSection, "best_level", 0));
+		_totalKills = Math.Max(0, (int)cfg.GetValue(MetaSection, "total_kills", 0));
+		_totalBosses = Math.Max(0, (int)cfg.GetValue(MetaSection, "total_bosses", 0));
 
 		foreach (MetaUpgradeDefinition def in Definitions)
 		{
@@ -221,10 +257,10 @@ public partial class MetaProgression : Node
 	{
 		var cfg = new ConfigFile();
 		cfg.SetValue(MetaSection, "void_echoes", VoidEchoes);
-		cfg.SetValue(MetaSection, "total_runs", TotalRuns);
-		cfg.SetValue(MetaSection, "best_level", BestLevel);
-		cfg.SetValue(MetaSection, "total_kills", TotalKills);
-		cfg.SetValue(MetaSection, "total_bosses", TotalBosses);
+		cfg.SetValue(MetaSection, "total_runs", _totalRuns);
+		cfg.SetValue(MetaSection, "best_level", _bestLevel);
+		cfg.SetValue(MetaSection, "total_kills", _totalKills);
+		cfg.SetValue(MetaSection, "total_bosses", _totalBosses);
 
 		foreach (MetaUpgradeDefinition def in Definitions)
 		{

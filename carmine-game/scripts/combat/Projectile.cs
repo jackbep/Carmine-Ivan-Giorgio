@@ -38,6 +38,9 @@ public partial class Projectile : Area2D
 	private float _homingStrength;
 	private float _cryoDuration;
 	private float _knockbackScale = 1.0f;
+	private float _gravityScale;
+	private float _burnDps;
+	private float _burnDuration;
 	private float _radius;
 	private Color _color;
 	private bool _destroyed;
@@ -64,7 +67,10 @@ public partial class Projectile : Area2D
 		float homingStrength = 0f,
 		Node2D? homingTarget = null,
 		float cryoDuration = 0f,
-		float knockbackScale = 1.0f)
+		float knockbackScale = 1.0f,
+		float gravityScale = 0f,
+		float burnDps = 0f,
+		float burnDuration = 0f)
 	{
 		Position = position;
 		_velocity = velocity;
@@ -83,6 +89,9 @@ public partial class Projectile : Area2D
 		_homingTarget = homingTarget;
 		_cryoDuration = cryoDuration;
 		_knockbackScale = knockbackScale;
+		_gravityScale = gravityScale;
+		_burnDps = burnDps;
+		_burnDuration = burnDuration;
 
 		if (isPlayerProjectile)
 		{
@@ -117,7 +126,8 @@ public partial class Projectile : Area2D
 			return;
 		}
 
-		float dt = (float)delta;
+		float worldScale = _isPlayerProjectile ? 1.0f : (RunManager.Instance?.WorldTimeScale ?? 1.0f);
+		float dt = (float)delta * worldScale;
 		_age += dt;
 		if (_age >= _lifetime)
 		{
@@ -142,8 +152,40 @@ public partial class Projectile : Area2D
 			}
 		}
 
+		if (_gravityScale > 0f)
+		{
+			_velocity.Y += 980f * _gravityScale * dt;
+		}
+
 		GlobalPosition += _velocity * dt;
 		Rotation = _velocity.Angle();
+	}
+
+	/// <summary>
+	/// Deflects an enemy projectile back as a supercharged player projectile.
+	/// </summary>
+	public bool DeflectByPlayer(Vector2 newDirection, float speedMultiplier = 1.65f, float damageMultiplier = 2.4f)
+	{
+		if (_destroyed || _isPlayerProjectile)
+		{
+			return false;
+		}
+
+		_isPlayerProjectile = true;
+		_isCrit = true;
+		_damage = MathF.Max(18f, _damage * damageMultiplier);
+		float spd = MathF.Max(520f, _velocity.Length() * speedMultiplier);
+		_velocity = newDirection.Normalized() * spd;
+		_color = new Color("#4ef29b");
+		_lifetime = MathF.Max(_lifetime, _age + 2.0f);
+		_hitEnemyIds.Clear();
+
+		RemoveFromGroup(GroupEnemyProjectiles);
+		CollisionLayer = PlayerProjectileLayer;
+		CollisionMask = WorldLayer | EnemyHurtboxLayer;
+		QueueRedraw();
+		SpawnImpactSpark(GlobalPosition, new Color("#4ef29b"), 8);
+		return true;
 	}
 
 	private void OnAreaEntered(Area2D area)

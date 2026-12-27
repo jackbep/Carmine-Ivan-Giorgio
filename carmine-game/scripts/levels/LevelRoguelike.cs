@@ -29,6 +29,11 @@ public partial class LevelGenerator
 
 	private CanvasLayer? _rogueHudLayer;
 	private Label? _shardsHudLabel;
+	private Label? _coresHudLabel;
+	private Label? _styleRankLabel;
+	private ColorRect? _styleDecayFill;
+	private Label? _prostheticsHudLabel;
+	private Label? _synergiesHudLabel;
 	private Label? _comboHudLabel;
 	private Label? _noHitHudLabel;
 	private Label? _relicsHudLabel;
@@ -80,10 +85,18 @@ public partial class LevelGenerator
 		{
 			RunManager.Instance.OnWeaponChanged += HandleWeaponChangedHud;
 			RunManager.Instance.OnSynergyAwakened += HandleSynergyAwakenedHud;
+			RunManager.Instance.OnStyleChanged += HandleStyleChangedHud;
+		}
+
+		if (Player is CharacterBody2d pb && pb.Prosthetics is not null)
+		{
+			pb.Prosthetics.OnProstheticsChanged += RefreshProstheticsHud;
 		}
 
 		HandleShardsChanged(RunManager.Instance?.ChronoShards ?? 0);
 		HandleWeaponChangedHud(RunManager.Instance?.ActiveWeapon ?? WeaponKind.PulseCarbine);
+		HandleStyleChangedHud(RunManager.Instance?.CurrentStyleRank ?? StyleRank.D, RunManager.Instance?.StyleProgressNormalized ?? 0f);
+		RefreshProstheticsHud();
 		RefreshRelicsHud();
 	}
 
@@ -102,6 +115,12 @@ public partial class LevelGenerator
 		{
 			try { RunManager.Instance.OnWeaponChanged -= HandleWeaponChangedHud; } catch { /* ignore */ }
 			try { RunManager.Instance.OnSynergyAwakened -= HandleSynergyAwakenedHud; } catch { /* ignore */ }
+			try { RunManager.Instance.OnStyleChanged -= HandleStyleChangedHud; } catch { /* ignore */ }
+		}
+
+		if (Player is CharacterBody2d pb && IsInstanceValid(pb) && pb.Prosthetics is not null && IsInstanceValid(pb.Prosthetics))
+		{
+			try { pb.Prosthetics.OnProstheticsChanged -= RefreshProstheticsHud; } catch { /* ignore */ }
 		}
 	}
 
@@ -123,7 +142,7 @@ public partial class LevelGenerator
 
 		_shardsHudLabel = new Label
 		{
-			Text = "FRAMMENTI: 0",
+			Text = "SCARTI: 0",
 			HorizontalAlignment = HorizontalAlignment.Right,
 			MouseFilter = Control.MouseFilterEnum.Ignore
 		};
@@ -131,15 +150,77 @@ public partial class LevelGenerator
 		_shardsHudLabel.AddThemeColorOverride("font_color", new Color("#38f2ff"));
 		topRight.AddChild(_shardsHudLabel);
 
+		_coresHudLabel = new Label
+		{
+			Text = $"NUCLEI: {SaveManager.Instance?.ChronoCores ?? 0}",
+			HorizontalAlignment = HorizontalAlignment.Right,
+			MouseFilter = Control.MouseFilterEnum.Ignore
+		};
+		_coresHudLabel.AddThemeFontSizeOverride("font_size", 11);
+		_coresHudLabel.AddThemeColorOverride("font_color", new Color("#b88cff"));
+		topRight.AddChild(_coresHudLabel);
+
+		_styleRankLabel = new Label
+		{
+			Text = "STYLE: D",
+			HorizontalAlignment = HorizontalAlignment.Right,
+			MouseFilter = Control.MouseFilterEnum.Ignore
+		};
+		_styleRankLabel.AddThemeFontSizeOverride("font_size", 16);
+		_styleRankLabel.AddThemeColorOverride("font_color", new Color("#94a3b8"));
+		topRight.AddChild(_styleRankLabel);
+
+		var styleBg = new ColorRect
+		{
+			CustomMinimumSize = new Vector2(120f, 4f),
+			SizeFlagsHorizontal = Control.SizeFlags.ShrinkEnd,
+			Color = new Color(0.12f, 0.14f, 0.20f, 0.85f),
+			MouseFilter = Control.MouseFilterEnum.Ignore
+		};
+		_styleDecayFill = new ColorRect
+		{
+			Position = Vector2.Zero,
+			Size = new Vector2(0f, 4f),
+			Color = new Color("#38f2ff"),
+			MouseFilter = Control.MouseFilterEnum.Ignore
+		};
+		styleBg.AddChild(_styleDecayFill);
+		topRight.AddChild(styleBg);
+
 		_weaponHudLabel = new Label
 		{
-			Text = "ARMA: IMPULSO CINETICO  [Q] | [TAB] BUILD",
+			Text = "PROTESI: BRACCIO IMPULSI  [Q] | [TAB] BUILD",
 			HorizontalAlignment = HorizontalAlignment.Right,
 			MouseFilter = Control.MouseFilterEnum.Ignore
 		};
 		_weaponHudLabel.AddThemeFontSizeOverride("font_size", 11);
 		_weaponHudLabel.AddThemeColorOverride("font_color", new Color("#e2e8f0"));
 		topRight.AddChild(_weaponHudLabel);
+
+		_prostheticsHudLabel = new Label
+		{
+			Text = string.Empty,
+			HorizontalAlignment = HorizontalAlignment.Right,
+			AutowrapMode = TextServer.AutowrapMode.WordSmart,
+			CustomMinimumSize = new Vector2(260f, 0f),
+			MouseFilter = Control.MouseFilterEnum.Ignore
+		};
+		_prostheticsHudLabel.AddThemeFontSizeOverride("font_size", 10);
+		_prostheticsHudLabel.AddThemeColorOverride("font_color", new Color("#94a3b8"));
+		topRight.AddChild(_prostheticsHudLabel);
+
+		_synergiesHudLabel = new Label
+		{
+			Text = string.Empty,
+			HorizontalAlignment = HorizontalAlignment.Right,
+			AutowrapMode = TextServer.AutowrapMode.WordSmart,
+			CustomMinimumSize = new Vector2(260f, 0f),
+			Visible = false,
+			MouseFilter = Control.MouseFilterEnum.Ignore
+		};
+		_synergiesHudLabel.AddThemeFontSizeOverride("font_size", 10);
+		_synergiesHudLabel.AddThemeColorOverride("font_color", new Color("#ffbe3b"));
+		topRight.AddChild(_synergiesHudLabel);
 
 		_comboHudLabel = new Label
 		{
@@ -237,10 +318,10 @@ public partial class LevelGenerator
 				_buildInspector.CanOpen = false;
 			}
 
-			_runHub.OpenHub((customSeed, starterWeapon) =>
+			_runHub.OpenHub((customSeed, characterId, difficulty) =>
 			{
 				RunManager.SkipTitleOnNextLoad = true;
-				RunManager.Instance?.ScheduleNextRun(customSeed, starterWeapon);
+				RunManager.Instance?.ScheduleNextRun(customSeed, characterId, difficulty);
 				if (IsInsideTree())
 				{
 					GetTree().Paused = false;
@@ -269,28 +350,41 @@ public partial class LevelGenerator
 	{
 		_bossActive = true;
 		_checkpoints = Array.Empty<Checkpoint>();
-		const float arenaWidth = 1320f;
+		const float arenaWidth = 2280f;
 		const float floorY = 60f;
 		float halfW = arenaWidth * 0.5f;
 
 		// Main Arena Floor
 		CreateStaticPlatform(0f, floorY, arenaWidth, _palette.Accent, false);
 
-		// Side Boundary Walls so player and boss stay inside the arena
-		CreateArenaWall(-halfW - 20f, -260f, 40f, 700f);
-		CreateArenaWall(halfW + 20f, -260f, 40f, 700f);
+		// Side Boundary Walls so player and boss stay inside the expanded arena
+		CreateArenaWall(-halfW - 20f, -460f, 40f, 960f);
+		CreateArenaWall(halfW + 20f, -460f, 40f, 960f);
 
-		// Elevated tactical platforms + springs
-		CreateStaticPlatform(-320f, floorY - 125f, 230f, _palette.Accent, true);
-		CreateStaticPlatform(320f, floorY - 125f, 230f, _palette.Accent, true);
-		CreateStaticPlatform(0f, floorY - 230f, 260f, _palette.Accent, true);
-		SpawnSpringPad(-480f, floorY - PlatformThickness * 0.5f, 710f, wideAndBoosted: true);
-		SpawnSpringPad(480f, floorY - PlatformThickness * 0.5f, 710f, wideAndBoosted: true);
+		// Multi-tier tactical platforms
+		CreateStaticPlatform(-680f, floorY - 125f, 260f, _palette.Accent, true);
+		CreateStaticPlatform(680f, floorY - 125f, 260f, _palette.Accent, true);
+		CreateStaticPlatform(-340f, floorY - 155f, 240f, _palette.Accent, true);
+		CreateStaticPlatform(340f, floorY - 155f, 240f, _palette.Accent, true);
+		CreateStaticPlatform(-560f, floorY - 285f, 230f, _palette.Accent, true);
+		CreateStaticPlatform(0f, floorY - 285f, 280f, _palette.Accent, true);
+		CreateStaticPlatform(560f, floorY - 285f, 230f, _palette.Accent, true);
 
-		_respawn = ToGlobal(new Vector2(-460f, floorY - PlatformThickness * 0.5f));
+		// Tactical cover pillars on main floor
+		CreateArenaWall(-480f, floorY - 46f, 22f, 76f);
+		CreateArenaWall(480f, floorY - 46f, 22f, 76f);
+
+		// Repositioning springs & aerial boost rings
+		SpawnSpringPad(-940f, floorY - PlatformThickness * 0.5f, 760f, wideAndBoosted: true);
+		SpawnSpringPad(940f, floorY - PlatformThickness * 0.5f, 760f, wideAndBoosted: true);
+		SpawnSpringPad(0f, floorY - PlatformThickness * 0.5f, 640f, wideAndBoosted: false);
+		SpawnBoostRing(new Vector2(-840f, floorY - 250f), new Vector2(640f, -340f));
+		SpawnBoostRing(new Vector2(840f, floorY - 250f), new Vector2(-640f, -340f));
+
+		_respawn = ToGlobal(new Vector2(-820f, floorY - PlatformThickness * 0.5f));
 		PlacePlayer(_respawn, 1f);
 
-		_killGlobalY = ToGlobal(new Vector2(0f, floorY + 380f)).Y;
+		_killGlobalY = ToGlobal(new Vector2(0f, floorY + 420f)).Y;
 		SetupCameraForHorizontalStage();
 
 		if (_container is null)
@@ -298,46 +392,80 @@ public partial class LevelGenerator
 			return;
 		}
 
-		bool useColossus = (_levelNumber / 4) % 2 == 0;
-		if (useColossus)
+		int bossCycle = Math.Max(0, (_levelNumber / 3) - 1) % 3;
+		string bossTitle;
+		Color bossAccent;
+		if (bossCycle == 0)
 		{
-			var colossus = new ChronoColossus
+			bossTitle = "IL GUARDIANO GEOMETRICO";
+			bossAccent = new Color("#38f2ff");
+			var guardian = new GeometricGuardian
 			{
-				Name = "ChronoColossus",
-				Position = new Vector2(260f, floorY - 50f)
+				Name = "GeometricGuardian",
+				Position = new Vector2(360f, floorY - 170f)
 			};
-			colossus.Configure(
+			guardian.Configure(
 				_levelNumber,
-				ToGlobal(new Vector2(-halfW + 50f, 0f)).X,
-				ToGlobal(new Vector2(halfW - 50f, 0f)).X,
+				ToGlobal(new Vector2(-halfW + 60f, 0f)).X,
+				ToGlobal(new Vector2(halfW - 60f, 0f)).X,
 				ToGlobal(new Vector2(0f, floorY)).Y,
 				Player,
 				_container);
 
-			colossus.HealthChanged += HandleBossHealthChanged;
-			colossus.OnDroppedShards += SpawnChronoShardDrop;
-			colossus.BossDefeated += HandleBossDefeated;
-			_container.AddChild(colossus);
+			guardian.HealthChanged += HandleBossHealthChanged;
+			guardian.OnDroppedShards += SpawnChronoShardDrop;
+			guardian.BossDefeated += HandleBossDefeated;
+			guardian.OnPhase3PlatformCollapse += () =>
+			{
+				CreateCrumblePlatform(-340f, floorY - 155f, 200f);
+				CreateCrumblePlatform(340f, floorY - 155f, 200f);
+				ShowToast("PIATTAFORME INTERNE INSTABILI!", PortalColorDeathRun);
+			};
+			_container.AddChild(guardian);
+		}
+		else if (bossCycle == 1)
+		{
+			bossTitle = "TESLA-9";
+			bossAccent = new Color("#38f2ff");
+			var tesla = new TeslaBoss
+			{
+				Name = "TeslaBoss",
+				Position = new Vector2(380f, floorY - 180f)
+			};
+			tesla.Configure(
+				_levelNumber,
+				ToGlobal(new Vector2(-halfW + 60f, 0f)).X,
+				ToGlobal(new Vector2(halfW - 60f, 0f)).X,
+				ToGlobal(new Vector2(0f, floorY)).Y,
+				Player,
+				_container);
+
+			tesla.HealthChanged += HandleBossHealthChanged;
+			tesla.OnDroppedShards += SpawnChronoShardDrop;
+			tesla.BossDefeated += HandleBossDefeated;
+			_container.AddChild(tesla);
 		}
 		else
 		{
-			var boss = new VoidBoss
+			bossTitle = "L'OROLOGIO DEL VUOTO";
+			bossAccent = new Color("#ffbe3b");
+			var clock = new VoidClockBoss
 			{
-				Name = "VoidBoss",
-				Position = new Vector2(260f, floorY - 130f)
+				Name = "VoidClockBoss",
+				Position = new Vector2(0f, floorY - 195f)
 			};
-			boss.Configure(
+			clock.Configure(
 				_levelNumber,
-				ToGlobal(new Vector2(-halfW + 50f, 0f)).X,
-				ToGlobal(new Vector2(halfW - 50f, 0f)).X,
+				ToGlobal(new Vector2(-halfW + 60f, 0f)).X,
+				ToGlobal(new Vector2(halfW - 60f, 0f)).X,
 				ToGlobal(new Vector2(0f, floorY)).Y,
 				Player,
 				_container);
 
-			boss.HealthChanged += HandleBossHealthChanged;
-			boss.OnDroppedShards += SpawnChronoShardDrop;
-			boss.BossDefeated += HandleBossDefeated;
-			_container.AddChild(boss);
+			clock.HealthChanged += HandleBossHealthChanged;
+			clock.OnDroppedShards += SpawnChronoShardDrop;
+			clock.BossDefeated += HandleBossDefeated;
+			_container.AddChild(clock);
 		}
 
 		if (_bossHudRoot is not null)
@@ -345,19 +473,19 @@ public partial class LevelGenerator
 			_bossHudRoot.Visible = true;
 			if (_bossNameLabel is not null)
 			{
-				string bossTitle = useColossus ? "COLOSSO CRONO-CORROTTO" : "ARCONTE DEL VUOTO";
-				_bossNameLabel.Text = $"{bossTitle} • LV.{_levelNumber:00}";
+				_bossNameLabel.Text = $"{bossTitle} • SETTORE {Math.Max(1, ((_levelNumber - 1) / 3) + 1)} (LV.{_levelNumber:00})";
 			}
 
 			if (_bossHpFill is not null)
 			{
 				_bossHpFill.Size = new Vector2(476f, 8f);
-				_bossHpFill.Color = useColossus ? new Color("#ff8c38") : new Color("#ff3b5c");
+				_bossHpFill.Color = bossAccent;
 			}
 		}
 
+		TriggerCameraShake(7.5f, 0.35f);
 		SoundManager.Instance?.PlayBossWarning();
-		ShowToast(useColossus ? "BOSS ARENA! SCONFIGGI IL COLOSSO!" : "BOSS ARENA! SCONFIGGI L'ARCONTE!", PortalColorDeathRun);
+		ShowToast($"BOSS ARENA! SCONFIGGI {bossTitle}!", bossAccent);
 	}
 
 	private void BuildCombatArenaStage(ref Xorshift64 rng)
@@ -409,16 +537,21 @@ public partial class LevelGenerator
 			bool aerial = i % 2 == 1;
 			float y = aerial ? -120f - rng.Range(0f, 110f) : 44f;
 
-			EnemyArchetype arch = (i % 4) switch
+			uint seed32 = (uint)(rng.NextU64() & 0xFFFFFFFFu);
+			float NextR()
 			{
-				0 => _levelNumber >= 3 && rng.NextFloat() < 0.3f ? EnemyArchetype.EliteWarden : EnemyArchetype.Rusher,
-				1 => _levelNumber >= 2 && rng.NextFloat() < 0.45f ? EnemyArchetype.VoidBomber : EnemyArchetype.HoverFlier,
-				2 => _levelNumber >= 2 && rng.NextFloat() < 0.45f ? EnemyArchetype.SniperTurret : EnemyArchetype.PatrolShooter,
-				_ => _levelNumber >= 3 ? EnemyArchetype.Summoner : EnemyArchetype.HoverFlier
-			};
+				seed32 ^= seed32 << 13;
+				seed32 ^= seed32 >> 17;
+				seed32 ^= seed32 << 5;
+				return (seed32 & 0xFFFFFFu) / 16777216f;
+			}
+
+			EncounterTheme theme = EnemyPool.PickThemeForLevel(_currentSeed, _levelNumber);
+			EnemyArchetype arch = EnemyPool.PickWeighted(_levelNumber, _currentMode, theme, allowGroundRusher: true, preferAerial: aerial, NextR);
+			EliteModifier elite = EnemyPool.RollEliteModifier(_levelNumber, RunManager.Instance?.ActiveDifficulty ?? DifficultyTier.Standard, NextR);
 
 			var enemy = new EnemyBase { Position = new Vector2(x, y) };
-			enemy.Configure(arch, _levelNumber, Player, _container);
+			enemy.Configure(arch, _levelNumber, Player, _container, elite);
 			enemy.SetupPatrolBounds(ToGlobal(new Vector2(-580f, 0f)).X, ToGlobal(new Vector2(580f, 0f)).X);
 			enemy.OnDroppedShards += SpawnChronoShardDrop;
 			enemy.TreeExited += () =>
@@ -525,6 +658,145 @@ public partial class LevelGenerator
 		ShowToast("SANTUARIO DEL VUOTO • TEMPO IN PAUSA", new Color("#4ef29b"));
 	}
 
+	private void BuildTreasureRoomStage(ref Xorshift64 rng)
+	{
+		_checkpoints = Array.Empty<Checkpoint>();
+		const float width = 1040f;
+		const float floorY = 60f;
+		float halfW = width * 0.5f;
+
+		CreateStaticPlatform(0f, floorY, width, new Color("#ffbe3b"), false);
+		CreateArenaWall(-halfW - 20f, -220f, 40f, 600f);
+		CreateArenaWall(halfW + 20f, -220f, 40f, 600f);
+
+		if (Vitality is not null && IsInstanceValid(Vitality))
+		{
+			Vitality.IsDecayPaused = true;
+		}
+
+		_respawn = ToGlobal(new Vector2(-380f, floorY - PlatformThickness * 0.5f));
+		PlacePlayer(_respawn, 1f);
+		_killGlobalY = ToGlobal(new Vector2(0f, floorY + 380f)).Y;
+		SetupCameraForHorizontalStage();
+
+		float surfaceY = floorY - PlatformThickness * 0.5f;
+		SpawnProstheticPedestal(_container!, new Vector2(-120f, surfaceY - 12f));
+		SpawnShardCluster(new Vector2(0f, surfaceY - 20f), 6);
+
+		var chest = new RelicChest();
+		chest.Setup(new Vector2(130f, surfaceY - 12f), ShrineKind.RelicChest);
+		chest.Activated += _ =>
+		{
+			StatSheet? stats = Player?.GetNodeOrNull<StatSheet>(StatSheetNodePath);
+			_draftOverlay?.OpenDraft("TESORO DEL VUOTO • Scegli una Reliquia", stats, Vitality, boostRarity: true);
+		};
+		_container?.AddChild(chest);
+
+		var exitGoal = new LevelGoal();
+		exitGoal.Setup(new Vector2(360f, surfaceY - 30f), new Color("#ffbe3b"));
+		Action handler = () => CallDeferred(MethodName.EnterPortalChoiceRoom, false, false);
+		exitGoal.Reached += handler;
+		_container?.AddChild(exitGoal);
+		_portalBindings.Add((exitGoal, handler));
+
+		ShowToast("STANZA DEL TESORO • PROTESI & RELIQUIA", new Color("#ffbe3b"));
+	}
+
+	private void BuildMerchantRoomStage(ref Xorshift64 rng)
+	{
+		_checkpoints = Array.Empty<Checkpoint>();
+		const float width = 1080f;
+		const float floorY = 60f;
+		float halfW = width * 0.5f;
+
+		CreateStaticPlatform(0f, floorY, width, new Color("#b88cff"), false);
+		CreateArenaWall(-halfW - 20f, -220f, 40f, 600f);
+		CreateArenaWall(halfW + 20f, -220f, 40f, 600f);
+
+		if (Vitality is not null && IsInstanceValid(Vitality))
+		{
+			Vitality.IsDecayPaused = true;
+		}
+
+		_respawn = ToGlobal(new Vector2(-380f, floorY - PlatformThickness * 0.5f));
+		PlacePlayer(_respawn, 1f);
+		_killGlobalY = ToGlobal(new Vector2(0f, floorY + 380f)).Y;
+		SetupCameraForHorizontalStage();
+
+		float surfaceY = floorY - PlatformThickness * 0.5f;
+		SpawnPortalRoomMerchant(_container!, new Vector2(-120f, surfaceY - 12f));
+		SpawnPactAltar(_container!, new Vector2(130f, surfaceY - 12f), ref rng);
+
+		var exitGoal = new LevelGoal();
+		exitGoal.Setup(new Vector2(380f, surfaceY - 30f), new Color("#b88cff"));
+		Action handler = () => CallDeferred(MethodName.EnterPortalChoiceRoom, false, false);
+		exitGoal.Reached += handler;
+		_container?.AddChild(exitGoal);
+		_portalBindings.Add((exitGoal, handler));
+
+		ShowToast("MERCATO DEL VUOTO • NEGOZIO & ALTARE DEL PATTO", new Color("#b88cff"));
+	}
+
+	private void SpawnSecretAlcoveAndSwitch(float anchorX, float anchorY, float dir, ref Xorshift64 rng)
+	{
+		if (_container is null || !IsInstanceValid(_container))
+		{
+			return;
+		}
+
+		// 1) Secret elevated platform with a cracked illusory wall hiding Chrono Cores & Lore Terminal
+		float alcoveX = anchorX - dir * rng.Range(180f, 340f);
+		float alcoveY = anchorY - 148f;
+		CreateStaticPlatform(alcoveX, alcoveY, 210f, new Color("#4ef29b"), true);
+
+		var wall = new SecretWall();
+		wall.Setup(new Vector2(alcoveX - dir * 52f, alcoveY - PlatformThickness * 0.5f - 36f), 22f, 72f, _palette.PlatformFill, _palette.PlatformBorder);
+		_container.AddChild(wall);
+
+		var core = new ChronoCorePickup();
+		core.Setup(new Vector2(alcoveX + dir * 24f, alcoveY - PlatformThickness * 0.5f - 22f), _currentMode == StageMode.DeathRun ? 6 : 3);
+		_container.AddChild(core);
+
+		var lore = new RelicChest();
+		lore.Setup(new Vector2(alcoveX + dir * 68f, alcoveY - PlatformThickness * 0.5f - 12f), ShrineKind.LoreTerminal);
+		int loreIdx = rng.RangeInt(0, 4);
+		lore.Activated += _ =>
+		{
+			string[] logs =
+			{
+				"LOG #04: «Il Vuoto misura il valore di un'anima in secondi.»",
+				"LOG #11: «Le protesi non sostituiscono la carne: la sincronizzano.»",
+				"LOG #27: «Tesla-9 continua a ruotare anche dopo il blackout del Settore 2.»",
+				"LOG #42: «L'Orologio del Vuoto non segna l'ora: segna quanto resta.»"
+			};
+			ShowToast(logs[loreIdx], new Color("#38f2ff"));
+			RunManager.Instance?.AddShards(4);
+		};
+		_container.AddChild(lore);
+
+		// 2) Hidden temporal switch unlocking a vault chest below/ahead
+		float switchX = anchorX - dir * rng.Range(420f, 620f);
+		float switchY = anchorY - 90f;
+		var sw = new ChronoSwitch();
+		sw.Setup(new Vector2(switchX, switchY));
+		float vaultX = anchorX + dir * 35f;
+		float vaultY = anchorY - PlatformThickness * 0.5f - 12f;
+		sw.SwitchActivated += () =>
+		{
+			if (_container is null || !IsInstanceValid(_container)) return;
+			SpawnShardCluster(new Vector2(vaultX, vaultY - 12f), 5);
+			var vaultChest = new RelicChest();
+			vaultChest.Setup(new Vector2(vaultX + dir * 40f, vaultY), ShrineKind.RelicChest);
+			vaultChest.Activated += _ =>
+			{
+				StatSheet? stats = Player?.GetNodeOrNull<StatSheet>(StatSheetNodePath);
+				_draftOverlay?.OpenDraft("CAVEAU SEGRETO • Reliquia Rara+", stats, Vitality, boostRarity: true);
+			};
+			_container.AddChild(vaultChest);
+		};
+		_container.AddChild(sw);
+	}
+
 	private void CreateArenaWall(float x, float y, float width, float height)
 	{
 		if (_container is null)
@@ -580,7 +852,13 @@ public partial class LevelGenerator
 		}
 
 		TriggerCameraShake(11f, 0.35f);
-		ShowToast("BOSS SCONFITTO! +25s & RELIQUIA EPICA!", new Color("#ffbe3b"));
+		SaveManager.Instance?.AddCores(10);
+		ShowToast("BOSS SCONFITTO! +25s, +10 NUCLEI & RELIQUIA EPICA!", new Color("#ffbe3b"));
+
+		if (_container is not null && IsInstanceValid(_container))
+		{
+			SpawnProstheticPedestal(_container, new Vector2(-130f, 48f));
+		}
 
 		StatSheet? stats = Player?.GetNodeOrNull<StatSheet>(StatSheetNodePath);
 		if (_draftOverlay is not null)
@@ -627,6 +905,18 @@ public partial class LevelGenerator
 		ShowToast("RACCOGLI I FRAMMENTI E RAGGIUNGI IL VARCO!", new Color("#ffbe3b"));
 	}
 
+	private void SpawnTacticalEnemySquad(float platX, float surfaceY, float width, bool isDeathRun, ref Xorshift64 rng)
+	{
+		if (_container is null) return;
+
+		int squadSize = width >= 260f ? 3 : 2;
+		for (int i = 0; i < squadSize; i++)
+		{
+			float offset = (i - (squadSize - 1) * 0.5f) * MathF.Min(78f, width * 0.28f);
+			SpawnProceduralEnemyOnPlatform(platX + offset, surfaceY, width * 0.65f, isDeathRun, ref rng);
+		}
+	}
+
 	private void SpawnProceduralEnemyOnPlatform(float platX, float surfaceY, float width, bool isDeathRun, ref Xorshift64 rng)
 	{
 		if (_container is null)
@@ -634,59 +924,43 @@ public partial class LevelGenerator
 			return;
 		}
 
-		float roll = rng.NextFloat();
-		EnemyArchetype arch;
-		if (_levelNumber >= 3 && roll < 0.14f)
+		float rollVal = 0f;
+		// Local RNG wrapper using SplitMix/Xorshift via local state
+		uint seed32 = (uint)(rng.NextU64() & 0xFFFFFFFFu);
+		float NextR()
 		{
-			arch = EnemyArchetype.EliteWarden;
-		}
-		else if (_levelNumber >= 3 && roll < 0.27f)
-		{
-			arch = EnemyArchetype.Summoner;
-		}
-		else if (_levelNumber >= 2 && roll < 0.41f)
-		{
-			arch = EnemyArchetype.SniperTurret;
-		}
-		else if (_levelNumber >= 2 && roll < 0.54f)
-		{
-			arch = EnemyArchetype.VoidBomber;
-		}
-		else if (roll < 0.70f)
-		{
-			arch = EnemyArchetype.HoverFlier;
-		}
-		else if (roll < 0.85f)
-		{
-			arch = EnemyArchetype.Rusher;
-		}
-		else
-		{
-			arch = EnemyArchetype.PatrolShooter;
+			seed32 ^= seed32 << 13;
+			seed32 ^= seed32 >> 17;
+			seed32 ^= seed32 << 5;
+			return (seed32 & 0xFFFFFFu) / 16777216f;
 		}
 
-		if (isDeathRun && arch == EnemyArchetype.Rusher)
-		{
-			arch = EnemyArchetype.HoverFlier;
-		}
+		EncounterTheme theme = EnemyPool.PickThemeForLevel(_currentSeed, _levelNumber);
+		EnemyArchetype arch = EnemyPool.PickWeighted(_levelNumber, _currentMode, theme, allowGroundRusher: !isDeathRun, preferAerial: false, NextR);
+		EliteModifier elite = EnemyPool.RollEliteModifier(_levelNumber, RunManager.Instance?.ActiveDifficulty ?? DifficultyTier.Standard, NextR);
+		rollVal = NextR();
+		_ = rollVal;
 
 		bool hovering = arch is EnemyArchetype.HoverFlier or EnemyArchetype.VoidBomber or EnemyArchetype.Summoner;
-		var enemy = new EnemyBase
-		{
-			Position = new Vector2(platX, hovering ? surfaceY - 64f : surfaceY - 16f)
-		};
-		enemy.Configure(arch, _levelNumber, Player, _container);
+		var enemy = new EnemyBase();
+		enemy.Configure(arch, _levelNumber, Player, _container, elite);
+		enemy.Position = new Vector2(platX, hovering ? surfaceY - 72f : surfaceY - enemy.VisualHalfHeight - 1f);
 
-		float minX = ToGlobal(new Vector2(platX - width * 0.5f + 20f, 0f)).X;
-		float maxX = ToGlobal(new Vector2(platX + width * 0.5f - 20f, 0f)).X;
+		float margin = enemy.VisualHalfWidth + 8f;
+		float minX = ToGlobal(new Vector2(platX - width * 0.5f + margin, 0f)).X;
+		float maxX = ToGlobal(new Vector2(platX + width * 0.5f - margin, 0f)).X;
 		enemy.SetupPatrolBounds(minX, maxX);
 		enemy.OnDroppedShards += SpawnChronoShardDrop;
+		if (elite != EliteModifier.None)
+		{
+			enemy.OnDroppedShards += (pos, _c) => SpawnOrb(ToLocal(pos + new Vector2(0f, -14f)));
+		}
 		_container.AddChild(enemy);
 	}
 
 	private void TrySpawnRelicChest(float x, float surfaceY, ref Xorshift64 rng)
 	{
-		if (_container is null || _chestsSpawnedThisLevel >= 1 || rng.NextFloat() >= 0.45f)
+		if (_container is null || _chestsSpawnedThisLevel >= 1 || rng.NextFloat() >= 0.28f)
 		{
 			return;
 		}
@@ -781,6 +1055,57 @@ public partial class LevelGenerator
 		roomParent.AddChild(fountain);
 	}
 
+	private void SpawnPactAltar(Node2D roomParent, Vector2 localPos, ref Xorshift64 rng)
+	{
+		var altar = new RelicChest();
+		altar.Setup(localPos, ShrineKind.PactAltar);
+		bool giveProsthetic = rng.NextFloat() < 0.45f;
+		altar.Activated += _ =>
+		{
+			if (Vitality is null || !IsInstanceValid(Vitality) || Player is null || !IsInstanceValid(Player))
+			{
+				return;
+			}
+
+			float maxVit = Player.GetNodeOrNull<StatSheet>(StatSheetNodePath)?.GetStat(StatType.MaxVitality) ?? 100f;
+			float cost = MathF.Round(maxVit * 0.18f);
+			if (Vitality.CurrentVitality <= cost + 5f)
+			{
+				ShowToast("VITALITÀ INSUFFICIENTE PER IL PATTO!", PortalColorDeathRun);
+				return;
+			}
+
+			Vitality.ModifyVitality(-cost);
+			SoundManager.Instance?.PlayBossWarning();
+			ShowToast($"PATTO SANCITO (-{cost:0}s VITALITÀ)!", new Color("#ff3b5c"));
+
+			if (giveProsthetic && Player is CharacterBody2d pb)
+			{
+				_draftOverlay?.OpenProstheticDraft("PATTO DEL SANGUE • Scegli una Protesi", pb);
+			}
+			else
+			{
+				StatSheet? stats = Player.GetNodeOrNull<StatSheet>(StatSheetNodePath);
+				_draftOverlay?.OpenDraft("PATTO DEL SANGUE • Oggetto Raro/Corrotto", stats, Vitality, boostRarity: true);
+			}
+		};
+		roomParent.AddChild(altar);
+	}
+
+	private void SpawnProstheticPedestal(Node2D roomParent, Vector2 localPos)
+	{
+		var ped = new RelicChest();
+		ped.Setup(localPos, ShrineKind.ProstheticPedestal);
+		ped.Activated += _ =>
+		{
+			if (Player is CharacterBody2d pb)
+			{
+				_draftOverlay?.OpenProstheticDraft("PIEDISTALLO PROTESICO • Scegli 1 Innesto su 2", pb);
+			}
+		};
+		roomParent.AddChild(ped);
+	}
+
 	private void SpawnVoidCrystal(Vector2 localPos)
 	{
 		if (_container is null || !IsInstanceValid(_container))
@@ -810,7 +1135,48 @@ public partial class LevelGenerator
 	private void HandleSynergyAwakenedHud(string _id, string title)
 	{
 		SoundManager.Instance?.PlayRelicPickup();
-		ShowToast($"SINERGIA RISVEGLIATA: {title}!", new Color("#ffbe3b"));
+		ShowToast($"SINERGIA ATTIVA: {title}!", new Color("#ffbe3b"));
+		if (_synergiesHudLabel is not null && IsInstanceValid(_synergiesHudLabel) && RunManager.Instance is not null)
+		{
+			_synergiesHudLabel.Visible = RunManager.Instance.ActiveSynergies.Count > 0;
+			_synergiesHudLabel.Text = "★ " + string.Join(" • ", RunManager.Instance.ActiveSynergies);
+		}
+	}
+
+	private void HandleStyleChangedHud(StyleRank rank, float progress)
+	{
+		if (_styleRankLabel is not null && IsInstanceValid(_styleRankLabel))
+		{
+			Color col = rank switch
+			{
+				StyleRank.SS => new Color("#ff5cf4"),
+				StyleRank.S => new Color("#ffbe3b"),
+				StyleRank.A => new Color("#ff3b5c"),
+				StyleRank.B => new Color("#4ef29b"),
+				StyleRank.C => new Color("#38f2ff"),
+				_ => new Color("#94a3b8")
+			};
+			_styleRankLabel.Text = $"STYLE: {RunManager.GetStyleRankName(rank)}";
+			_styleRankLabel.AddThemeColorOverride("font_color", col);
+			if (_styleDecayFill is not null && IsInstanceValid(_styleDecayFill))
+			{
+				_styleDecayFill.Size = new Vector2(120f * Mathf.Clamp(progress, 0f, 1f), 4f);
+				_styleDecayFill.Color = col;
+			}
+		}
+	}
+
+	private void RefreshProstheticsHud()
+	{
+		if (_prostheticsHudLabel is null || !IsInstanceValid(_prostheticsHudLabel)) return;
+		if (Player is not CharacterBody2d pb || pb.Prosthetics is null) return;
+
+		var parts = new List<string>(4);
+		foreach (var kv in pb.Prosthetics.Equipped)
+		{
+			parts.Add($"[{ProstheticCatalog.GetSlotLabel(kv.Key)[0]}] {kv.Value.Title}");
+		}
+		_prostheticsHudLabel.Text = parts.Count > 0 ? string.Join(" • ", parts) : string.Empty;
 	}
 
 	private void SpawnChronoShardDrop(Vector2 globalPos, int count)
@@ -849,7 +1215,11 @@ public partial class LevelGenerator
 	{
 		if (_shardsHudLabel is not null && IsInstanceValid(_shardsHudLabel))
 		{
-			_shardsHudLabel.Text = $"FRAMMENTI: {total}";
+			_shardsHudLabel.Text = $"SCARTI: {total}";
+		}
+		if (_coresHudLabel is not null && IsInstanceValid(_coresHudLabel) && SaveManager.Instance is not null)
+		{
+			_coresHudLabel.Text = $"NUCLEI: {SaveManager.Instance.ChronoCores}";
 		}
 	}
 
@@ -1012,7 +1382,7 @@ public partial class LevelGenerator
 	{
 		if (_metaEchoesLabel is not null && MetaProgression.Instance is not null)
 		{
-			_metaEchoesLabel.Text = $"Echi del Vuoto: {MetaProgression.Instance.VoidEchoes}  (+{earnedEchoes} guadagnati)  •  Record: Lv.{MetaProgression.Instance.BestLevel}";
+			_metaEchoesLabel.Text = $"Nuclei Chrono: {MetaProgression.Instance.VoidEchoes}  (+{earnedEchoes} guadagnati)  •  Record: Lv.{MetaProgression.Instance.BestLevel}";
 		}
 
 		if (_metaShopContainer is null || MetaProgression.Instance is null)
@@ -1037,7 +1407,7 @@ public partial class LevelGenerator
 				Disabled = maxed || !MetaProgression.Instance.CanAfford(def.Id),
 				Text = maxed
 					? $"{def.Title} [MAX {rank}/{def.MaxRank}] — {def.Description}"
-					: $"{def.Title} [{rank}/{def.MaxRank}] ({cost} Echi) — {def.Description}"
+					: $"{def.Title} [{rank}/{def.MaxRank}] ({cost} Nuclei) — {def.Description}"
 			};
 
 			MetaUpgradeId upgradeId = def.Id;

@@ -243,9 +243,10 @@ public partial class BuildInspectorOverlay : CanvasLayer
 			{
 				SynergySummary s = _allSynergies[i];
 				bool active = RunManager.Instance?.HasSynergy(s.Id) == true;
+				string reqHint = $"{s.RelicA} + {s.RelicB}";
 				var lbl = new Label
 				{
-					Text = active ? $"[ATTIVA] {s.Title}: {s.BonusDescription}" : $"[BLOCCATA] {s.Title} (richiede 2 reliquie specifiche)",
+					Text = active ? $"[ATTIVA] {s.Title}: {s.BonusDescription}" : $"[BLOCCATA] {s.Title} ({reqHint})",
 					AutowrapMode = TextServer.AutowrapMode.WordSmart
 				};
 				lbl.AddThemeFontSizeOverride("font_size", 11);
